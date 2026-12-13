@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keuangan Keluarga</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Keuangan Keluarga</h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="dashboard" aria-selected="true">Ringkasan</button>
+      <button role="tab" data-tab="transactions" aria-selected="false">Transaksi</button>
+      <button role="tab" data-tab="chat" aria-selected="false">Konsultan</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ============ RINGKASAN ============ -->
+    <section id="tab-dashboard" class="tab-panel">
+      <div class="toolbar">
+        <div class="segmented" id="period">
+          <button data-period="day">Harian</button>
+          <button data-period="week">Mingguan</button>
+          <button data-period="month" class="active">Bulanan</button>
+          <button data-period="year">Tahunan</button>
+        </div>
+        <div class="period-nav">
+          <button id="prev" aria-label="Periode sebelumnya">‹</button>
+          <span id="period-label">…</span>
+          <button id="next" aria-label="Periode berikutnya">›</button>
+          <button id="today" class="link">Hari ini</button>
+        </div>
+      </div>
+
+      <div class="kpis" id="kpis"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Pemasukan vs Pengeluaran</h2>
+          <div class="legend"><span><i class="sw income"></i>Pemasukan</span><span><i class="sw expense"></i>Pengeluaran</span></div>
+        </div>
+        <div id="trend" class="trend"></div>
+        <details><summary>Lihat sebagai tabel</summary><div id="trend-table"></div></details>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Sumber Pemasukan</h2>
+          <div id="income-sources" class="barlist"></div>
+        </div>
+        <div class="card">
+          <h2>Pembagian dari Pemasukan</h2>
+          <p class="muted small">Ke mana pemasukan periode ini dialokasikan, dibandingkan patokan 50/30/20.</p>
+          <div id="allocation"></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Pengeluaran per Jenis</h2>
+          <div id="expense-categories" class="barlist"></div>
+        </div>
+        <div class="card">
+          <h2>Pengeluaran per Prioritas</h2>
+          <div id="expense-priorities" class="barlist"></div>
+          <h3>Pengeluaran Terbesar</h3>
+          <ul id="top-expenses" class="plain"></ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Catatan &amp; Saran Otomatis</h2>
+        <ul id="insights" class="insights"></ul>
+        <button class="primary" id="ask-advisor">Diskusikan dengan Konsultan →</button>
+      </div>
+    </section>
+
+    <!-- ============ TRANSAKSI ============ -->
+    <section id="tab-transactions" class="tab-panel" hidden>
+      <div class="card">
+        <h2 id="form-title">Catat Transaksi</h2>
+        <form id="tx-form" autocomplete="off">
+          <div class="segmented" id="tx-type">
+            <button type="button" data-type="income">Pemasukan</button>
+            <button type="button" data-type="expense" class="active">Pengeluaran</button>
+          </div>
+          <div class="form-grid">
+            <label>Jumlah (Rp)<input name="amount" inputmode="numeric" required placeholder="cth. 150.000"></label>
+            <label>Tanggal<input name="date" type="date" required></label>
+            <label class="only-income">Sumber pemasukan<select name="source"></select></label>
+            <label class="only-expense">Jenis pengeluaran<select name="category"></select></label>
+            <label class="only-expense">Prioritas<select name="priority"></select></label>
+            <label>Anggota keluarga<input name="member" list="members" placeholder="cth. Ayah, Ibu, Kakak"></label>
+            <label class="wide">Keterangan<input name="note" maxlength="200" placeholder="cth. Belanja mingguan di pasar"></label>
+          </div>
+          <datalist id="members"></datalist>
+          <p class="error" id="form-error" role="alert"></p>
+          <div class="actions">
+            <button type="submit" class="primary" id="submit-btn">Simpan</button>
+            <button type="button" id="cancel-edit" hidden>Batal ubah</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Riwayat Transaksi</h2>
+          <div class="filters">
+            <input type="month" id="filter-month" aria-label="Bulan">
+            <select id="filter-type" aria-label="Jenis">
+              <option value="">Semua</option>
+              <option value="income">Pemasukan</option>
+              <option value="expense">Pengeluaran</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="tx-table">
+          <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Prioritas</th><th class="num">Jumlah</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- ============ KONSULTAN ============ -->
+    <section id="tab-chat" class="tab-panel" hidden>
+      <div class="card chat-card">
+        <div class="card-head">
+          <h2>Konsultan Keuangan Keluarga</h2>
+          <button id="clear-chat" class="link">Mulai percakapan baru</button>
+        </div>
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+        <div class="chips" id="chips">
+          <button>Bagaimana kondisi keuangan kami bulan ini?</button>
+          <button>Pos pengeluaran mana yang bisa dihemat?</button>
+          <button>Berapa dana darurat yang ideal untuk kami?</button>
+          <button>Bagaimana sebaiknya membagi gaji bulan depan?</button>
+          <button>Apakah cicilan kami masih aman?</button>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="Tanyakan apa saja tentang keuangan keluarga…" required></textarea>
+          <button class="primary" type="submit" id="chat-send">Kirim</button>
+        </form>
+        <p class="muted small">Saran bersifat edukatif, bukan pengganti perencana keuangan bersertifikat.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
