@@ -2,12 +2,12 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
-import { Store } from "../lib/store.js";
+import { openStore } from "../lib/store.js";
 import { findCategory } from "../lib/categories.js";
 import { toISO } from "../lib/finance.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const store = new Store(process.env.DATA_FILE || path.join(here, "..", "data", "db.json"));
+const store = await openStore(path.join(here, "..", "data", "db.json"));
 
 let seed = 42;
 const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -49,5 +49,6 @@ for (let m = 2; m >= 0; m--) {
   expense(day(20), "rumah_tangga", between(150000, 350000), "Sabun, deterjen, dll");
 }
 
-store.replaceAll(tx);
-console.log(`Data contoh dibuat: ${tx.length} transaksi -> ${store.file}`);
+await store.replaceAll(tx);
+console.log(`Data contoh dibuat: ${tx.length} transaksi -> ${store.description}`);
+await store.close();

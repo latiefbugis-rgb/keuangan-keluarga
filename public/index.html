@@ -3,16 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b64be">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Keuangan Keluarga</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <h1>Keuangan Keluarga</h1>
+    <h1><img src="icon.svg" alt="" width="28" height="28"> Keuangan Keluarga <button id="logout" class="link small" hidden>Keluar</button></h1>
     <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="dashboard" aria-selected="true">Ringkasan</button>
-      <button role="tab" data-tab="transactions" aria-selected="false">Transaksi</button>
-      <button role="tab" data-tab="chat" aria-selected="false">Konsultan</button>
+      <button role="tab" data-tab="dashboard" aria-selected="true"><span class="ico">📊</span>Ringkasan</button>
+      <button role="tab" data-tab="transactions" aria-selected="false"><span class="ico">📝</span>Transaksi</button>
+      <button role="tab" data-tab="chat" aria-selected="false"><span class="ico">💬</span>Konsultan</button>
     </nav>
   </header>
 

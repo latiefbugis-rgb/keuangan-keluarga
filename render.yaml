@@ -1,0 +1,23 @@
+# Blueprint Render: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: keuangan-keluarga
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Asia/Jakarta
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_PASSWORD      # kata sandi keluarga (min. 8 karakter)
+        sync: false
+      - key: DATABASE_URL      # connection string PostgreSQL dari Neon
+        sync: false
+      - key: ANTHROPIC_API_KEY # opsional: untuk konsultan AI
+        sync: false

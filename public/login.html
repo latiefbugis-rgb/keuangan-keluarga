@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b64be">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <title>Masuk · Keuangan Keluarga</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+  <form class="card login-card" id="login">
+    <img src="icon.svg" alt="" width="56" height="56">
+    <h1>Keuangan Keluarga</h1>
+    <p class="muted small">Masukkan kata sandi keluarga untuk melanjutkan.</p>
+    <label>Kata sandi<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+    <p class="error" id="err" role="alert"></p>
+    <button class="primary" type="submit">Masuk</button>
+  </form>
+  <script>
+    document.getElementById("login").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button");
+      btn.disabled = true;
+      const res = await fetch("/api/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: e.target.password.value }),
+      }).catch(() => null);
+      btn.disabled = false;
+      if (res && res.ok) return location.replace("/");
+      document.getElementById("err").textContent = res ? (await res.json()).error : "Tidak dapat terhubung ke server.";
+    });
+  </script>
+</body>
+</html>

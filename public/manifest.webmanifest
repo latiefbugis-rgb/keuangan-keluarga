@@ -1,0 +1,13 @@
+{
+  "name": "Keuangan Keluarga",
+  "short_name": "Keuangan",
+  "description": "Catat pemasukan & pengeluaran keluarga dan minta saran keuangan",
+  "lang": "id",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#1b64be",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

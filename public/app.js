@@ -14,6 +14,7 @@ const fmtDate = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("id-ID",
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (res.status === 401 && path !== "/api/login") { location.replace("/login.html"); throw new Error("Sesi berakhir."); }
   if (res.status === 204) return null;
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || "Terjadi kesalahan.");
@@ -128,15 +129,17 @@ function renderAllocation(s) {
 
 function renderTrend(s) {
   const data = s.trend;
-  const W = 900, H = 240, L = 56, R = 8, T = 12, B = 26;
+  const box = $("#trend");
+  const W = Math.max(280, Math.round(box.clientWidth || 900));
+  const H = W < 500 ? 190 : 240, L = 50, R = 6, T = 12, B = 26;
   const max = Math.max(1, ...data.flatMap((d) => [d.income, d.expense]));
   const nice = niceMax(max);
   const y = (v) => T + (H - T - B) * (1 - v / nice);
   const band = (W - L - R) / data.length;
   const bw = Math.max(2, Math.min(28, (band - 6) / 2));
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => nice * f);
-  const every = Math.ceil(data.length / 16);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Grafik pemasukan dan pengeluaran">`;
+  const every = Math.ceil(data.length / Math.max(4, Math.floor((W - L) / 44)));
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Grafik pemasukan dan pengeluaran">`;
   for (const t of ticks) svg += `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/><text class="axis" x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${rpShort(t)}</text>`;
   data.forEach((d, i) => {
     const cx = L + band * i + band / 2;
@@ -150,7 +153,8 @@ function renderTrend(s) {
     svg += `<rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${H - T - B}" data-tip="${esc(d.label)} — Pemasukan ${rp(d.income)} · Pengeluaran ${rp(d.expense)}"/>`;
   });
   svg += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)"/></svg>`;
-  $("#trend").innerHTML = svg;
+  box.innerHTML = svg;
+  state.lastSummary = s;
   bindTips($("#trend"));
   $("#trend-table").innerHTML = `<table><thead><tr><th>${s.period === "year" ? "Bulan" : "Tanggal"}</th><th class="num">Pemasukan</th><th class="num">Pengeluaran</th><th class="num">Selisih</th></tr></thead><tbody>${
     data.map((d) => `<tr><td>${esc(d.label)}</td><td class="num">${rp(d.income)}</td><td class="num">${rp(d.expense)}</td><td class="num">${rp(d.income - d.expense)}</td></tr>`).join("")}</tbody></table>`;
@@ -159,6 +163,12 @@ function niceMax(v) {
   const p = 10 ** Math.floor(Math.log10(v));
   return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v);
 }
+
+let resizeTimer;
+addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.lastSummary && !$("#tab-dashboard").hidden && renderTrend(state.lastSummary), 150);
+});
 
 const tip = $("#tooltip");
 function bindTips(root) {
@@ -323,6 +333,7 @@ async function sendChat(text) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: chat.slice(0, -1) }),
     });
+    if (res.status === 401) { location.replace("/login.html"); return; }
     if (!res.ok) throw new Error((await res.json()).error);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -369,6 +380,13 @@ $("#clear-chat").addEventListener("click", () => { chat = []; saveChat(); render
 (async function init() {
   state.meta = await api("/api/meta");
   state.date = state.meta.today;
+  if (state.meta.authEnabled) {
+    $("#logout").hidden = false;
+    $("#logout").addEventListener("click", async () => {
+      await api("/api/logout", { method: "POST" });
+      location.replace("/login.html");
+    });
+  }
   const opts = (list) => list.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join("");
   form.source.innerHTML = opts(state.meta.incomeSources);
   form.category.innerHTML = opts(state.meta.expenseCategories);
