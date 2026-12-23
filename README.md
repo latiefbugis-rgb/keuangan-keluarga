@@ -48,21 +48,23 @@ npm start        # buka http://localhost:3000
 
 ## Membuka dari HP (online)
 
-Aplikasi bisa dipasang online gratis memakai **Render** (server) + **Neon** (database PostgreSQL), lalu dibuka dari HP mana saja dengan **kata sandi keluarga**.
+Aplikasi bisa dipasang online **gratis tanpa kartu kredit** memakai **Vercel** (server) + **Neon** (database PostgreSQL), lalu dibuka dari HP mana saja dengan **kata sandi keluarga**.
 
-1. **Database** — daftar di https://neon.tech, buat project (region *Singapore*), lalu salin *connection string*-nya (`postgresql://...`).
-2. **Server** — daftar di https://render.com dengan akun GitHub, klik **New → Blueprint**, pilih repositori `keuangan-keluarga`. Render membaca `render.yaml` dan meminta:
+1. **Database**: daftar di https://neon.tech, buat project (region *Singapore*), lalu tekan **Connect** dan salin *connection string*-nya (`postgresql://...`).
+2. **Server**: daftar di https://vercel.com dengan akun GitHub (paket *Hobby*), lalu **Add New → Project → Import** repositori `keuangan-keluarga`. Biarkan *Framework Preset: Other* dan pengaturan build apa adanya (`vercel.json` sudah mengaturnya). Buka **Environment Variables** dan isi:
    - `APP_PASSWORD`: kata sandi keluarga (minimal 8 karakter)
    - `DATABASE_URL`: connection string dari Neon
    - `ANTHROPIC_API_KEY`: opsional, untuk konsultan AI
-3. Tunggu proses deploy selesai, lalu buka alamat `https://keuangan-keluarga-xxxx.onrender.com` di HP.
+3. Tekan **Deploy**. Setelah selesai, buka alamat `https://keuangan-keluarga-xxxx.vercel.app` di HP.
 4. **Pasang di layar utama HP**: Android (Chrome) → menu ⋮ → *Tambahkan ke layar utama* / *Instal aplikasi*; iPhone (Safari) → tombol Bagikan → *Tambah ke Layar Utama*.
 
 Catatan:
-- Paket gratis Render "tertidur" setelah 15 menit tidak dipakai; pembukaan pertama setelahnya butuh ±1 menit. Data tetap aman di Neon.
-- Mengganti `APP_PASSWORD` otomatis mengeluarkan semua perangkat yang sedang masuk.
-- Tanpa `APP_PASSWORD`, aplikasi menolak berjalan dalam mode produksi agar data keluarga tidak terbuka untuk umum.
-- Untuk mengisi data contoh ke database online (opsional): `DATABASE_URL=postgresql://... npm run seed` — **ini menghapus semua data yang ada**.
+- Setiap perubahan yang di-push ke `main` otomatis terpasang di Vercel.
+- Tanggal "hari ini" mengikuti zona waktu WIB (ubah dengan `APP_TIMEZONE`, mis. `Asia/Makassar`).
+- Mengganti `APP_PASSWORD` otomatis mengeluarkan semua perangkat yang sedang masuk. `SESSION_SECRET` opsional; tanpa itu kunci sesi diturunkan dari `DATABASE_URL`.
+- Bila `APP_PASSWORD` atau `DATABASE_URL` belum diisi, aplikasi menampilkan halaman petunjuk dan tidak membuka data.
+- Alternatif: `render.yaml` tetap tersedia untuk Render (Render bisa meminta kartu kredit).
+- Untuk mengisi data contoh ke database online (opsional): `DATABASE_URL=postgresql://... npm run seed`. **Perintah ini menghapus semua data yang ada.**
 
 ### Mengaktifkan konsultan AI (Claude)
 
@@ -78,10 +80,10 @@ Variabel lain (opsional):
 |---|---|---|
 | `PORT` | Port server | `3000` |
 | `APP_PASSWORD` | Kata sandi keluarga; wajib saat online | — (tanpa kata sandi) |
-| `SESSION_SECRET` | Kunci tanda tangan sesi login | acak setiap start |
+| `SESSION_SECRET` | Kunci tanda tangan sesi login | diturunkan dari `DATABASE_URL`, atau acak setiap start |
 | `DATABASE_URL` | PostgreSQL; jika kosong memakai file JSON | — |
 | `DATA_FILE` | Lokasi file data (tanpa `DATABASE_URL`) | `data/db.json` |
-| `TZ` | Zona waktu untuk "hari ini" | zona waktu server |
+| `APP_TIMEZONE` | Zona waktu untuk "hari ini" | `Asia/Jakarta` |
 | `CLAUDE_MODEL` | Model Claude untuk konsultan | `claude-opus-5-5` |
 | `ADVISOR_MODE` | `offline` untuk mematikan AI | — |
 
@@ -91,6 +93,8 @@ Catatan: konsultan memakai fallback sisi server (`fallbacks: "default"`), sehing
 
 ```
 server.js            API Express + penyajian halaman
+api/index.js         Titik masuk untuk Vercel (serverless)
+vercel.json          Pengaturan Vercel
 lib/categories.js    Kategori & dompet bawaan, prioritas, patokan 50/30/20
 lib/wallets.js       Pembagian pemasukan, saldo dompet, validasi dompet/kategori
 lib/importer.js      Baca CSV (Money Lover/spreadsheet) dan rencanakan impor

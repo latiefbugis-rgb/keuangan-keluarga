@@ -10,6 +10,26 @@ import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryLi
 import { readRows, planImport } from "./lib/importer.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
+/** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
+export function todayIn(timeZone, now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  } catch {
+    return toISO(new Date(now.getTime() + 7 * 3600_000)); // zona tidak dikenal: pakai WIB
+  }
+}
+
+/** Periksa konfigurasi lingkungan; kembalikan pesan kesalahan atau null. */
+export function checkEnv(env, { requirePassword }) {
+  if (!env.APP_PASSWORD && requirePassword) return "APP_PASSWORD wajib diisi saat aplikasi dijalankan online.";
+  if (env.APP_PASSWORD && env.APP_PASSWORD.length < 8) return "APP_PASSWORD minimal 8 karakter.";
+  return null;
+}
+
+/** Kunci sesi: SESSION_SECRET bila ada; kalau tidak, diturunkan dari DATABASE_URL (rahasia & sama di semua server). */
+export const sessionSecret = (env) =>
+  env.SESSION_SECRET || (env.DATABASE_URL ? crypto.createHash("sha256").update("kk-session:" + env.DATABASE_URL).digest("hex") : undefined);
+
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
 /** Isi kategori/dompet bawaan bila belum ada, dan ubah transaksi versi lama ke model baru. */
@@ -68,7 +88,7 @@ export function createApp(store, { password, secret } = {}) {
   }
   app.use(express.static(path.join(here, "public")));
 
-  const today = () => toISO(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
+  const today = () => todayIn(process.env.APP_TIMEZONE || "Asia/Jakarta");
 
   app.get("/api/meta", async (_req, res) => {
     const cfg = await loadConfig(store);
@@ -270,18 +290,15 @@ export function createApp(store, { password, secret } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const password = process.env.APP_PASSWORD;
-  if (!password && process.env.NODE_ENV === "production") {
-    console.error("APP_PASSWORD wajib diisi saat aplikasi dijalankan online (NODE_ENV=production).");
-    process.exit(1);
-  }
-  if (password && password.length < 8) {
-    console.error("APP_PASSWORD minimal 8 karakter.");
+  const problem = checkEnv(process.env, { requirePassword: process.env.NODE_ENV === "production" });
+  if (problem) {
+    console.error(problem);
     process.exit(1);
   }
   const store = await openStore(path.join(here, "data", "db.json"));
   await prepareStore(store);
   const port = Number(process.env.PORT) || 3000;
-  createApp(store, { password, secret: process.env.SESSION_SECRET }).listen(port, () => {
+  createApp(store, { password, secret: sessionSecret(process.env) }).listen(port, () => {
     console.log(`Keuangan Keluarga berjalan di http://localhost:${port}`);
     console.log(`Penyimpanan: ${store.description}. Kata sandi: ${password ? "aktif" : "TIDAK aktif"}.`);
   });

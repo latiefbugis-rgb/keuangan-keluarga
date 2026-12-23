@@ -149,3 +149,27 @@ test("API dompet, kategori, pindah dana, dan impor", async () => {
   assert.equal(s.totals.expense, 1_250_000);
   assert.ok(s.walletBalances.wallets.length >= 5);
 });
+
+test("siap untuk Vercel: tanggal WIB, kunci sesi stabil, cek pengaturan", async () => {
+  const { todayIn, sessionSecret, checkEnv } = await import("../server.js");
+  // 23 Des 20:30 UTC = 24 Des 03:30 WIB
+  assert.equal(todayIn("Asia/Jakarta", new Date("2026-12-23T20:30:00Z")), "2026-12-24");
+  assert.equal(todayIn("Asia/Jakarta", new Date("2026-12-23T16:59:00Z")), "2026-12-23");
+  const a = sessionSecret({ DATABASE_URL: "postgresql://u:p@h/db" });
+  assert.equal(a, sessionSecret({ DATABASE_URL: "postgresql://u:p@h/db" }));
+  assert.notEqual(a, sessionSecret({ DATABASE_URL: "postgresql://u:q@h/db" }));
+  assert.equal(sessionSecret({ SESSION_SECRET: "x", DATABASE_URL: "y" }), "x");
+  assert.match(checkEnv({}, { requirePassword: true }), /APP_PASSWORD/);
+  assert.match(checkEnv({ APP_PASSWORD: "pendek" }, { requirePassword: false }), /minimal 8/);
+  assert.equal(checkEnv({ APP_PASSWORD: "rahasia123" }, { requirePassword: true }), null);
+
+  // Tanpa pengaturan, handler Vercel menampilkan petunjuk (bukan crash)
+  const saved = { ...process.env };
+  delete process.env.APP_PASSWORD; delete process.env.DATABASE_URL;
+  const { default: handler } = await import("../api/index.js");
+  let body = "", status = 0;
+  await handler({}, { setHeader() {}, set statusCode(v) { status = v; }, end(b) { body = b; } });
+  Object.assign(process.env, saved);
+  assert.equal(status, 500);
+  assert.match(body, /APP_PASSWORD wajib/);
+});
