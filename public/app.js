@@ -1,7 +1,7 @@
 // Antarmuka Keuangan Keluarga (tanpa framework).
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const rp = (n) => "Rp" + Math.round(n).toLocaleString("id-ID");
+const rp = (n) => (n < 0 ? "−" : "") + "Rp" + Math.abs(Math.round(n)).toLocaleString("id-ID");
 const rpShort = (n) => {
   const a = Math.abs(n);
   if (a >= 1e9) return (n / 1e9).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + " M";
@@ -11,6 +11,12 @@ const rpShort = (n) => {
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtDate = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const digits = (v) => Number(String(v ?? "").replace(/\D/g, "")) || 0;
+const fmtInput = (n) => (n ? Number(n).toLocaleString("id-ID") : "");
+const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const EMOJIS = ["🏠", "🍚", "🛒", "🍜", "☕", "💡", "💧", "📱", "🌐", "🛵", "🚗", "⛽", "🅿️", "🎓", "📚", "🧸", "👶", "🏥", "💊", "🛡️", "💳", "🏦", "💰", "📈", "🎁", "🤲", "🕌", "🎉", "🎬", "✈️", "👕", "💄", "🧺", "🔧", "🐱", "📦", "💼", "🏪", "💻", "🤝", "👛", "🪙"];
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -21,18 +27,56 @@ async function api(path, opts = {}) {
   return body;
 }
 
-const state = { meta: null, period: "month", date: null, txType: "expense", editingId: null };
-const label = (list, id) => state.meta[list].find((x) => x.id === id)?.label ?? id;
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2600);
+}
+
+const state = { meta: null, period: "month", date: null, txMonth: null };
+const cats = (type) => state.meta.categories.filter((c) => c.type === type);
+const catOf = (id) => state.meta.categories.find((c) => c.id === id);
+const walletOf = (id) => state.meta.wallets.find((w) => w.id === id);
+const walletLabel = (id) => (!id || id === state.meta.unassignedId ? "Belum dibagi" : walletOf(id)?.name ?? "Dompet terhapus");
+const walletIcon = (id) => (!id || id === state.meta.unassignedId ? "📥" : walletOf(id)?.icon ?? "👛");
+const balanceOf = (id) => (id === state.meta.unassignedId ? state.meta.unassigned : walletOf(id)?.balance ?? 0);
+const opts = (list, selected, fmt = (x) => `${x.icon ?? ""} ${x.name ?? x.label}`) =>
+  list.map((x) => `<option value="${x.id}" ${x.id === selected ? "selected" : ""}>${esc(fmt(x).trim())}</option>`).join("");
+const walletOpts = (selected, { withUnassigned = true, withBalance = true } = {}) => {
+  const list = [...state.meta.wallets];
+  if (withUnassigned) list.push({ id: state.meta.unassignedId, name: "Belum dibagi", icon: "📥", balance: state.meta.unassigned });
+  return opts(list, selected, (w) => `${w.icon} ${w.name}${withBalance ? ` — ${rp(w.balance)}` : ""}`);
+};
+
+async function refreshMeta() {
+  state.meta = await api("/api/meta");
+}
 
 // ---------------- Tab ----------------
 function showTab(name) {
   $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
   $$(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${name}`));
+  scrollTo(0, 0);
   if (name === "dashboard") loadSummary();
   if (name === "transactions") loadTransactions();
+  if (name === "wallets") renderWallets();
+  if (name === "settings") renderSettings();
   if (name === "chat") $("#chat-input").focus();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.addEventListener("click", (e) => {
+  const link = e.target.closest("[data-tab-link]");
+  if (link) showTab(link.dataset.tabLink);
+  if (e.target.closest("[data-close]")) e.target.closest("dialog").close();
+});
+const currentTab = () => $(".tab-panel:not([hidden])").id.replace("tab-", "");
+async function refreshAll() {
+  await refreshMeta();
+  showTab(currentTab());
+}
 
 // ---------------- Ringkasan ----------------
 $$("#period button").forEach((b) =>
@@ -45,7 +89,8 @@ $$("#period button").forEach((b) =>
 $("#prev").addEventListener("click", () => { state.date = state.prevDate; loadSummary(); });
 $("#next").addEventListener("click", () => { state.date = state.nextDate; loadSummary(); });
 $("#today").addEventListener("click", () => { state.date = state.meta.today; loadSummary(); });
-$("#ask-advisor").addEventListener("click", () => showTab("chat"));
+
+const withIcon = (x) => ({ ...x, label: `${x.icon ?? ""} ${x.label}`.trim() });
 
 async function loadSummary() {
   const s = await api(`/api/summary?period=${state.period}&date=${state.date}`);
@@ -53,18 +98,522 @@ async function loadSummary() {
   state.nextDate = s.nextDate;
   $("#period-label").textContent = s.label;
   renderKpis(s);
+  renderWalletStrip($("#dash-wallets"), s.walletBalances);
   renderTrend(s);
-  renderBarList($("#income-sources"), s.incomeBySource, (x) => `${x.percent}% dari pemasukan`, "Belum ada pemasukan.");
-  renderBarList($("#expense-categories"), s.expenseByCategory, (x) => `${x.ofIncome}% dari pemasukan`, "Belum ada pengeluaran.");
+  renderBarList($("#income-sources"), s.incomeBySource.map(withIcon), (x) => `${x.percent}% dari pemasukan`, "Belum ada pemasukan.");
+  renderBarList($("#expense-categories"), s.expenseByCategory.map(withIcon), (x) => `${x.ofIncome}% dari pemasukan`, "Belum ada pengeluaran.");
   renderBarList($("#expense-priorities"), s.expenseByPriority.filter((x) => x.amount > 0),
     (x) => `${x.percent}% pengeluaran · ${x.ofIncome}% pemasukan`, "Belum ada pengeluaran.");
   renderAllocation(s);
   $("#top-expenses").innerHTML = s.topExpenses.length
-    ? s.topExpenses.map((t) => `<li><span>${esc(t.note || label("expenseCategories", t.category))} <span class="muted small">· ${fmtDate(t.date)}</span></span><strong>${rp(t.amount)}</strong></li>`).join("")
+    ? s.topExpenses.map((t) => `<li><span>${esc(catOf(t.category)?.icon ?? "")} ${esc(t.note || catOf(t.category)?.name)} <span class="muted small">· ${fmtDate(t.date)}</span></span><strong>${rp(t.amount)}</strong></li>`).join("")
     : `<li class="empty">Belum ada pengeluaran.</li>`;
   $("#insights").innerHTML = s.insights.map((i) => `<li class="${i.level}">${esc(i.text)}</li>`).join("");
 }
 
+function renderWalletStrip(el, wb) {
+  const items = [...wb.wallets];
+  if (wb.unassigned) items.push({ id: state.meta.unassignedId, name: "Belum dibagi", icon: "📥", balance: wb.unassigned, color: "#9c9c9c" });
+  el.innerHTML = items.map((w) => `
+    <button class="wallet-chip" data-tab-link="wallets" style="--wc:${w.color}">
+      <span class="wi">${esc(w.icon)}</span>
+      <span><span class="wn">${esc(w.name)}</span><span class="wb ${w.balance < 0 ? "neg" : ""}">${rp(w.balance)}</span></span>
+    </button>`).join("") + `<div class="wallet-chip total"><span><span class="wn">Total</span><span class="wb">${rp(wb.total)}</span></span></div>`;
+}
+
+// ---------------- Transaksi: daftar per hari ----------------
+const monthRange = (ym) => {
+  const [y, m] = ym.split("-").map(Number);
+  return { from: `${ym}-01`, to: `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`, label: `${MONTHS[m - 1]} ${y}` };
+};
+const shiftMonth = (ym, step) => {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 1 + step, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+$("#tx-prev").addEventListener("click", () => { state.txMonth = shiftMonth(state.txMonth, -1); loadTransactions(); });
+$("#tx-next").addEventListener("click", () => { state.txMonth = shiftMonth(state.txMonth, 1); loadTransactions(); });
+$("#tx-this-month").addEventListener("click", () => { state.txMonth = state.meta.today.slice(0, 7); loadTransactions(); });
+["#tx-type", "#tx-wallet"].forEach((s) => $(s).addEventListener("change", renderTransactions));
+$("#tx-search").addEventListener("input", renderTransactions);
+
+async function loadTransactions() {
+  const r = monthRange(state.txMonth);
+  $("#tx-month-label").textContent = r.label;
+  const wSel = $("#tx-wallet").value;
+  $("#tx-wallet").innerHTML = `<option value="">Semua dompet</option>` + walletOpts(wSel, { withBalance: false });
+  $("#tx-wallet").value = wSel;
+  state.list = await api(`/api/transactions?from=${r.from}&to=${r.to}`);
+  $("#members").innerHTML = [...new Set(state.list.map((t) => t.member).filter(Boolean))].map((m) => `<option value="${esc(m)}">`).join("");
+  renderTransactions();
+}
+
+const touchesWallet = (t, w) =>
+  t.walletId === w || t.fromWalletId === w || t.toWalletId === w || (t.splits ?? []).some((s) => s.walletId === w) ||
+  (w === state.meta.unassignedId && t.type === "income" && (t.splits ?? []).reduce((s, x) => s + x.amount, 0) < t.amount);
+
+function txTitle(t) {
+  if (t.type === "transfer") return { icon: "⇄", name: "Pindah dana", sub: `${walletIcon(t.fromWalletId)} ${walletLabel(t.fromWalletId)} → ${walletIcon(t.toWalletId)} ${walletLabel(t.toWalletId)}` };
+  const c = catOf(t.category);
+  const sub = t.type === "expense"
+    ? `${walletIcon(t.walletId)} ${walletLabel(t.walletId)}`
+    : (t.splits?.length ? t.splits.map((s) => `${walletIcon(s.walletId)} ${rpShort(s.amount)}`).join(" · ") : "📥 Belum dibagi");
+  return { icon: c?.icon ?? "🏷️", name: c?.name ?? "Kategori terhapus", sub };
+}
+
+function renderTransactions() {
+  const type = $("#tx-type").value, w = $("#tx-wallet").value, q = $("#tx-search").value.trim().toLowerCase();
+  const list = (state.list ?? []).filter((t) =>
+    (!type || t.type === type) && (!w || touchesWallet(t, w)) &&
+    (!q || `${t.note} ${t.member} ${txTitle(t).name} ${t.amount}`.toLowerCase().includes(q)));
+  const inc = list.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
+  const exp = list.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
+  $("#tx-summary").innerHTML = `
+    <div class="row"><span>Pemasukan</span><span class="pos">+${rp(inc)}</span></div>
+    <div class="row"><span>Pengeluaran</span><span class="negc">−${rp(exp)}</span></div>
+    <div class="row total"><span>Selisih</span><strong>${inc - exp >= 0 ? "+" : ""}${rp(inc - exp)}</strong></div>`;
+  if (!list.length) {
+    $("#tx-days").innerHTML = `<div class="card empty-state">Belum ada transaksi di bulan ini.<br><button class="primary" id="empty-add">+ Catat transaksi</button></div>`;
+    $("#empty-add").addEventListener("click", () => openTx());
+    return;
+  }
+  const byDay = new Map();
+  for (const t of list) (byDay.get(t.date) ?? byDay.set(t.date, []).get(t.date)).push(t);
+  $("#tx-days").innerHTML = [...byDay].map(([date, items]) => {
+    const d = new Date(date + "T00:00:00");
+    const net = items.reduce((s, t) => s + (t.type === "income" ? t.amount : t.type === "expense" ? -t.amount : 0), 0);
+    const rel = date === state.meta.today ? "Hari ini" : DAYS[d.getDay()];
+    return `<div class="card day">
+      <div class="day-head">
+        <span class="day-num">${d.getDate()}</span>
+        <span class="day-label"><b>${rel}</b><span>${MONTHS[d.getMonth()]} ${d.getFullYear()}</span></span>
+        <span class="day-total ${net < 0 ? "negc" : net > 0 ? "pos" : ""}">${net > 0 ? "+" : ""}${rp(net)}</span>
+      </div>
+      ${items.map((t) => {
+        const ti = txTitle(t);
+        const cls = t.type === "income" ? "pos" : t.type === "expense" ? "negc" : "muted";
+        const sign = t.type === "income" ? "+" : t.type === "expense" ? "−" : "";
+        return `<button class="tx-row" data-id="${t.id}">
+          <span class="tx-icon">${esc(ti.icon)}</span>
+          <span class="tx-main"><b>${esc(ti.name)}</b>${t.note ? `<span>${esc(t.note)}</span>` : ""}<small>${esc(ti.sub)}${t.member ? ` · ${esc(t.member)}` : ""}</small></span>
+          <span class="tx-amt ${cls}">${sign}${rp(t.amount)}</span>
+        </button>`;
+      }).join("")}
+    </div>`;
+  }).join("");
+}
+$("#tx-days").addEventListener("click", (e) => {
+  const row = e.target.closest(".tx-row");
+  if (row) openTx(state.list.find((t) => t.id === row.dataset.id));
+});
+
+// ---------------- Dialog transaksi ----------------
+const txDlg = $("#tx-dialog"), txForm = $("#tx-form");
+const tx = { type: "expense", editing: null, splitsTouched: false };
+
+function setKind(type) {
+  tx.type = type;
+  txForm.dataset.kind = type;
+  $$("#tx-kind button").forEach((b) => b.classList.toggle("active", b.dataset.type === type));
+  if (type !== "transfer") {
+    const keep = catOf(txForm.category.value)?.type === type ? txForm.category.value : cats(type)[0]?.id;
+    txForm.category.innerHTML = opts(cats(type), keep);
+  }
+  onCategoryChange(false);
+  updateHints();
+}
+$$("#tx-kind button").forEach((b) => b.addEventListener("click", () => setKind(b.dataset.type)));
+
+function onCategoryChange(user = true) {
+  const c = catOf(txForm.category.value);
+  if (tx.type === "expense" && c) {
+    if (user || !tx.editing) {
+      txForm.priority.value = c.priority;
+      if (c.walletId) txForm.walletId.value = c.walletId;
+    }
+  }
+  if (tx.type === "income" && !tx.splitsTouched) recalcSplits();
+  updateHints();
+}
+txForm.category.addEventListener("change", () => onCategoryChange(true));
+txForm.amount.addEventListener("input", () => {
+  txForm.amount.value = fmtInput(digits(txForm.amount.value));
+  if (tx.type === "income" && !tx.splitsTouched) recalcSplitsDebounced();
+  updateHints();
+});
+["walletId", "fromWalletId", "toWalletId"].forEach((n) => txForm[n].addEventListener("change", updateHints));
+
+function updateHints() {
+  const amt = digits(txForm.amount.value);
+  const hint = $("#wallet-hint");
+  hint.className = "hint";
+  hint.textContent = "";
+  const from = tx.type === "expense" ? txForm.walletId.value : tx.type === "transfer" ? txForm.fromWalletId.value : null;
+  if (!from) return;
+  let bal = balanceOf(from);
+  if (tx.editing) { // saldo sebelum transaksi yang sedang diubah
+    const e = tx.editing;
+    if (e.type === "expense" && e.walletId === from) bal += e.amount;
+    if (e.type === "transfer" && e.fromWalletId === from) bal += e.amount;
+    if (e.type === "transfer" && e.toWalletId === from) bal -= e.amount;
+  }
+  hint.textContent = `Saldo ${walletLabel(from)}: ${rp(bal)}`;
+  if (amt > bal) {
+    hint.classList.add("warn");
+    hint.textContent += ` — kurang ${rp(amt - bal)}. Anda bisa memindahkan dana dari dompet lain dulu.`;
+  }
+}
+
+let splitTimer;
+const recalcSplitsDebounced = () => { clearTimeout(splitTimer); splitTimer = setTimeout(recalcSplits, 250); };
+async function recalcSplits() {
+  const amount = digits(txForm.amount.value);
+  const { splits } = amount ? await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount, category: txForm.category.value }) }) : { splits: [] };
+  tx.splitsTouched = false;
+  renderSplitRows(splits);
+}
+$("#recalc").addEventListener("click", recalcSplits);
+
+function renderSplitRows(splits) {
+  const val = (id) => splits.find((s) => s.walletId === id)?.amount ?? 0;
+  $("#split-rows").innerHTML = state.meta.wallets.map((w) => `
+    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : ""}</small></span>
+      <input data-wallet="${w.id}" inputmode="numeric" value="${fmtInput(val(w.id))}" placeholder="0"></label>`).join("");
+  updateSplitLeft();
+}
+$("#split-rows").addEventListener("input", (e) => {
+  if (!e.target.dataset.wallet) return;
+  e.target.value = fmtInput(digits(e.target.value));
+  tx.splitsTouched = true;
+  updateSplitLeft();
+});
+const readSplits = () => $$("#split-rows input").map((i) => ({ walletId: i.dataset.wallet, amount: digits(i.value) })).filter((s) => s.amount > 0);
+function updateSplitLeft() {
+  const left = digits(txForm.amount.value) - readSplits().reduce((s, x) => s + x.amount, 0);
+  const el = $("#split-left");
+  el.className = "hint" + (left < 0 ? " warn" : "");
+  el.textContent = left > 0 ? `Belum dibagi: ${rp(left)} (masuk ke "Belum dibagi", bisa dipindahkan nanti)`
+    : left < 0 ? `Pembagian melebihi jumlah pemasukan sebesar ${rp(-left)}.` : "✓ Seluruh pemasukan sudah dibagi.";
+}
+
+function openTx(t = null, preset = {}) {
+  tx.editing = t;
+  tx.splitsTouched = Boolean(t);
+  txForm.reset();
+  $("#tx-error").textContent = "";
+  $("#tx-title").textContent = t ? "Ubah Transaksi" : "Catat Transaksi";
+  $("#tx-delete").hidden = !t;
+  txForm.priority.innerHTML = opts(state.meta.priorities, null, (p) => p.label);
+  txForm.walletId.innerHTML = walletOpts();
+  txForm.fromWalletId.innerHTML = walletOpts();
+  txForm.toWalletId.innerHTML = walletOpts(null, { withBalance: true });
+  const d = t ?? { type: preset.type ?? "expense", date: state.meta.today, ...preset };
+  txForm.date.value = d.date;
+  txForm.amount.value = fmtInput(d.amount);
+  txForm.note.value = d.note ?? "";
+  txForm.member.value = d.member ?? "";
+  txForm.category.innerHTML = "";
+  if (d.category) txForm.category.innerHTML = opts(cats(d.type), d.category);
+  setKind(d.type);
+  if (d.type === "expense") {
+    if (d.priority) txForm.priority.value = d.priority;
+    if (d.walletId) txForm.walletId.value = d.walletId;
+  }
+  if (d.type === "transfer") {
+    txForm.fromWalletId.value = d.fromWalletId ?? state.meta.wallets[0]?.id;
+    txForm.toWalletId.value = d.toWalletId ?? state.meta.wallets[1]?.id ?? state.meta.unassignedId;
+  }
+  if (d.type === "income") t ? renderSplitRows(t.splits ?? []) : recalcSplits();
+  updateHints();
+  txDlg.showModal();
+  if (!t) txForm.amount.focus();
+}
+$("#fab").addEventListener("click", () => openTx());
+
+txForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    type: tx.type, amount: digits(txForm.amount.value), date: txForm.date.value,
+    note: txForm.note.value, member: txForm.member.value,
+  };
+  if (tx.type === "income") Object.assign(body, { category: txForm.category.value, splits: readSplits() });
+  if (tx.type === "expense") Object.assign(body, { category: txForm.category.value, priority: txForm.priority.value, walletId: txForm.walletId.value });
+  if (tx.type === "transfer") Object.assign(body, { fromWalletId: txForm.fromWalletId.value, toWalletId: txForm.toWalletId.value });
+  try {
+    if (tx.type !== "income") {
+      const chk = await api("/api/transactions/check", { method: "POST", body: JSON.stringify({ ...body, id: tx.editing?.id }) });
+      if (!chk.enough && !confirm(`Saldo ${walletLabel(chk.walletId)} hanya ${rp(chk.available)}. Tetap simpan? Saldo dompet akan minus.`)) return;
+    }
+    if (tx.editing) await api(`/api/transactions/${tx.editing.id}`, { method: "PUT", body: JSON.stringify(body) });
+    else await api("/api/transactions", { method: "POST", body: JSON.stringify(body) });
+    txDlg.close();
+    toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
+    if (!tx.editing && body.date.slice(0, 7) !== state.txMonth) state.txMonth = body.date.slice(0, 7);
+    await refreshAll();
+  } catch (err) {
+    $("#tx-error").textContent = err.message;
+  }
+});
+$("#tx-delete").addEventListener("click", async () => {
+  if (!tx.editing || !confirm("Hapus transaksi ini?")) return;
+  await api(`/api/transactions/${tx.editing.id}`, { method: "DELETE" });
+  txDlg.close();
+  toast("Transaksi dihapus");
+  await refreshAll();
+});
+
+// ---------------- Dompet ----------------
+const ruleText = (w) =>
+  w.allocation.mode === "percent" ? `${w.allocation.value}% dari setiap pemasukan`
+  : w.allocation.mode === "fixed" ? `${rp(w.allocation.value)} tetap dari setiap pemasukan` : "Tidak dibagi otomatis";
+
+function renderWallets() {
+  const m = state.meta;
+  $("#wallet-total").textContent = rp(m.total);
+  $("#unassigned-box").innerHTML = m.unassigned ? `
+    <div class="card unassigned">
+      <span class="wi">📥</span>
+      <div><b>Belum dibagi: ${rp(m.unassigned)}</b><div class="muted small">${m.unassigned > 0 ? "Dana pemasukan yang belum masuk dompet mana pun." : "Ada pengeluaran yang belum diambil dari dompet tertentu."}</div></div>
+      <button class="primary" data-move-from="${m.unassignedId}">${m.unassigned > 0 ? "Bagikan" : "Tutup"}</button>
+    </div>` : "";
+  $("#wallet-list").innerHTML = m.wallets.map((w) => `
+    <div class="card wallet-card" style="--wc:${w.color}">
+      <div class="wallet-top"><span class="wi">${esc(w.icon)}</span><div><b>${esc(w.name)}</b><div class="muted small">${ruleText(w)}</div></div></div>
+      <div class="big-number ${w.balance < 0 ? "neg" : ""}">${rp(w.balance)}</div>
+      <div class="actions">
+        <button data-move-from="${w.id}">⇄ Pindahkan</button>
+        <button data-edit-wallet="${w.id}">Ubah</button>
+      </div>
+    </div>`).join("") || `<div class="card empty-state">Belum ada dompet.</div>`;
+
+  const pct = m.wallets.filter((w) => w.allocation.mode === "percent").reduce((s, w) => s + w.allocation.value, 0);
+  const fixed = m.wallets.filter((w) => w.allocation.mode === "fixed").reduce((s, w) => s + w.allocation.value, 0);
+  $("#rules-summary").innerHTML = `<ul class="plain">${m.wallets.map((w) => `<li><span>${esc(w.icon)} ${esc(w.name)}</span><span>${ruleText(w)}</span></li>`).join("")}</ul>
+    <p class="hint ${pct > 100 ? "warn" : ""}">Total persentase: <b>${pct}%</b>${fixed ? ` · nominal tetap: <b>${rp(fixed)}</b>` : ""}${pct > 100 ? " — lebih dari 100%, dompet terakhir bisa tidak kebagian." : pct < 100 ? ` — sisa ${100 - pct}% masuk ke dompet sisa di bawah.` : ""}</p>`;
+  $("#remainder-wallet").innerHTML = `<option value="">📥 Belum dibagi</option>` + opts(m.wallets, m.settings.remainderWalletId);
+  $("#sim-category").innerHTML = opts(cats("income"), $("#sim-category").value || cats("income")[0]?.id);
+  runSim();
+}
+$("#remainder-wallet").addEventListener("change", async (e) => {
+  await api("/api/settings", { method: "PUT", body: JSON.stringify({ remainderWalletId: e.target.value || null }) });
+  await refreshMeta();
+  toast("Aturan disimpan");
+  renderWallets();
+});
+$("#sim-amount").addEventListener("input", (e) => { e.target.value = fmtInput(digits(e.target.value)); runSim(); });
+$("#sim-category").addEventListener("change", runSim);
+async function runSim() {
+  const amount = digits($("#sim-amount").value);
+  if (!amount) { $("#sim-result").innerHTML = `<div class="empty">Isi jumlah untuk melihat pembagiannya.</div>`; return; }
+  const { splits } = await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount, category: $("#sim-category").value }) });
+  renderBarList($("#sim-result"), splits.map((s) => ({ label: `${walletIcon(s.walletId)} ${walletLabel(s.walletId)}`, amount: s.amount, percent: Math.round((s.amount / amount) * 1000) / 10 })),
+    (x) => `${x.percent}%`, "—");
+}
+
+$("#wallet-list").addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-edit-wallet]");
+  if (ed) openWallet(walletOf(ed.dataset.editWallet));
+});
+document.addEventListener("click", (e) => {
+  const mv = e.target.closest("[data-move-from]");
+  if (!mv) return;
+  const from = mv.dataset.moveFrom;
+  const bal = balanceOf(from);
+  const to = from === state.meta.unassignedId ? state.meta.wallets[0]?.id : state.meta.wallets.find((w) => w.id !== from)?.id ?? state.meta.unassignedId;
+  openTx(null, bal < 0
+    ? { type: "transfer", toWalletId: from, fromWalletId: state.meta.wallets.find((w) => w.id !== from && w.balance > 0)?.id, amount: -bal }
+    : { type: "transfer", fromWalletId: from, toWalletId: to, amount: from === state.meta.unassignedId ? bal : undefined });
+});
+$("#btn-transfer").addEventListener("click", () => openTx(null, { type: "transfer" }));
+$("#btn-new-wallet").addEventListener("click", () => openWallet());
+
+// Pemilih ikon & warna (dipakai dialog dompet dan kategori)
+function iconField(container, icon, color) {
+  container.innerHTML = `
+    <span class="field-label">Ikon & warna</span>
+    <div class="icon-pick"><input name="icon" maxlength="8" value="${esc(icon)}" aria-label="Ikon (emoji)" class="icon-input">
+      <span class="muted small">ketik emoji sendiri atau pilih:</span></div>
+    <div class="emoji-grid">${EMOJIS.map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join("")}</div>
+    ${color !== undefined ? `<div class="color-row">${PALETTE.map((c) => `<button type="button" data-color="${c}" style="background:${c}" aria-label="Warna ${c}" class="${c === color ? "on" : ""}"></button>`).join("")}<input type="hidden" name="color" value="${color}"></div>` : ""}`;
+  container.onclick = (e) => {
+    const em = e.target.closest("[data-emoji]");
+    if (em) container.querySelector("[name=icon]").value = em.dataset.emoji;
+    const co = e.target.closest("[data-color]");
+    if (co) {
+      container.querySelector("[name=color]").value = co.dataset.color;
+      $$("[data-color]", container).forEach((b) => b.classList.toggle("on", b === co));
+    }
+  };
+}
+
+const wDlg = $("#wallet-dialog"), wForm = $("#wallet-form");
+let editingWallet = null;
+function openWallet(w = null) {
+  editingWallet = w;
+  wForm.reset();
+  $("#wallet-error").textContent = "";
+  $("#wallet-title").textContent = w ? "Ubah Dompet" : "Dompet Baru";
+  $("#wallet-delete").hidden = !w;
+  wForm.name.value = w?.name ?? "";
+  wForm.mode.value = w?.allocation.mode ?? "percent";
+  wForm.value.value = w ? (w.allocation.mode === "fixed" ? fmtInput(w.allocation.value) : w.allocation.value || "") : "";
+  wForm.initialBalance.value = fmtInput(w?.initialBalance);
+  iconField($("[data-icon-field]", wForm), w?.icon ?? "👛", w?.color ?? PALETTE[state.meta.wallets.length % PALETTE.length]);
+  syncRuleField();
+  wDlg.showModal();
+}
+function syncRuleField() {
+  const m = wForm.mode.value;
+  $(".rule-value", wForm).hidden = m === "none";
+  wForm.value.placeholder = m === "fixed" ? "cth. 1.250.000" : "cth. 30";
+  $(".rule-value", wForm).firstChild.textContent = m === "fixed" ? "Nominal (Rp)" : "Persen (%)";
+}
+wForm.mode.addEventListener("change", syncRuleField);
+wForm.initialBalance.addEventListener("input", (e) => (e.target.value = fmtInput(digits(e.target.value))));
+wForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const mode = wForm.mode.value;
+  const body = {
+    name: wForm.name.value, icon: wForm.icon.value, color: wForm.color.value,
+    initialBalance: digits(wForm.initialBalance.value),
+    allocation: { mode, value: mode === "fixed" ? digits(wForm.value.value) : Number(String(wForm.value.value).replace(",", ".")) || 0 },
+  };
+  try {
+    if (editingWallet) await api(`/api/wallets/${editingWallet.id}`, { method: "PUT", body: JSON.stringify(body) });
+    else await api("/api/wallets", { method: "POST", body: JSON.stringify(body) });
+    wDlg.close();
+    toast("Dompet disimpan");
+    await refreshAll();
+  } catch (err) { $("#wallet-error").textContent = err.message; }
+});
+$("#wallet-delete").addEventListener("click", async () => {
+  if (!editingWallet || !confirm(`Hapus dompet "${editingWallet.name}"?`)) return;
+  try {
+    await api(`/api/wallets/${editingWallet.id}`, { method: "DELETE" });
+    wDlg.close();
+    toast("Dompet dihapus");
+    await refreshAll();
+  } catch (err) { $("#wallet-error").textContent = err.message; }
+});
+
+// ---------------- Pengaturan: kategori ----------------
+function renderSettings() {
+  const groupLabel = (id) => state.meta.groups.find((g) => g.id === id)?.label ?? id;
+  const prioLabel = (id) => state.meta.priorities.find((p) => p.id === id)?.label.split(" (")[0] ?? id;
+  $("#cat-expense").innerHTML = cats("expense").map((c) => `
+    <button class="cat-item" data-edit-cat="${c.id}"><span class="tx-icon">${esc(c.icon)}</span>
+      <span class="tx-main"><b>${esc(c.name)}</b><small>${groupLabel(c.group)} · ${prioLabel(c.priority)}${c.walletId ? ` · ${walletIcon(c.walletId)} ${esc(walletLabel(c.walletId))}` : ""}</small></span></button>`).join("");
+  $("#cat-income").innerHTML = cats("income").map((c) => `
+    <button class="cat-item" data-edit-cat="${c.id}"><span class="tx-icon">${esc(c.icon)}</span>
+      <span class="tx-main"><b>${esc(c.name)}</b><small>${c.directWalletId ? `Langsung ke ${walletIcon(c.directWalletId)} ${esc(walletLabel(c.directWalletId))}` : "Dibagi sesuai aturan dompet"}</small></span></button>`).join("");
+  const bf = $("#bulk-form");
+  bf.group.innerHTML = opts(state.meta.groups, bf.group.value || "kebutuhan", (g) => g.label);
+  bf.priority.innerHTML = opts(state.meta.priorities, bf.priority.value || "penting", (p) => p.label);
+  bf.walletId.innerHTML = `<option value="">— tidak ada —</option>` + walletOpts(bf.walletId.value, { withUnassigned: false, withBalance: false });
+  bf.dataset.kind = bf.type.value;
+}
+document.addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-edit-cat]");
+  if (ed) openCategory(catOf(ed.dataset.editCat));
+  const nw = e.target.closest("[data-new-category]");
+  if (nw) openCategory(null, nw.dataset.newCategory);
+});
+
+const cDlg = $("#cat-dialog"), cForm = $("#cat-form");
+let editingCat = null;
+function openCategory(c, type = c?.type) {
+  editingCat = c;
+  cForm.reset();
+  cForm.dataset.kind = type;
+  cForm.dataset.type = type;
+  $("#cat-error").textContent = "";
+  $("#cat-title").textContent = `${c ? "Ubah" : "Tambah"} Kategori ${type === "income" ? "Pemasukan" : "Pengeluaran"}`;
+  $("#cat-delete").hidden = !c;
+  cForm.name.value = c?.name ?? "";
+  iconField($("[data-icon-field]", cForm), c?.icon ?? (type === "income" ? "💵" : "🏷️"));
+  cForm.group.innerHTML = opts(state.meta.groups, c?.group ?? "kebutuhan", (g) => `${g.label} (patokan ${g.target}%)`);
+  cForm.priority.innerHTML = opts(state.meta.priorities, c?.priority ?? "penting", (p) => p.label);
+  cForm.walletId.innerHTML = `<option value="">— pilih saat mencatat —</option>` + walletOpts(c?.walletId, { withUnassigned: false, withBalance: false });
+  cForm.directWalletId.innerHTML = `<option value="">Dibagi sesuai aturan dompet</option>` +
+    opts(state.meta.wallets, c?.directWalletId, (w) => `Langsung semuanya ke ${w.icon} ${w.name}`);
+  cDlg.showModal();
+}
+cForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const type = cForm.dataset.type;
+  const body = { type, name: cForm.name.value, icon: cForm.icon.value };
+  if (type === "expense") Object.assign(body, { group: cForm.group.value, priority: cForm.priority.value, walletId: cForm.walletId.value || null });
+  else body.directWalletId = cForm.directWalletId.value || null;
+  try {
+    if (editingCat) await api(`/api/categories/${editingCat.id}`, { method: "PUT", body: JSON.stringify(body) });
+    else await api("/api/categories", { method: "POST", body: JSON.stringify(body) });
+    cDlg.close();
+    toast("Kategori disimpan");
+    await refreshAll();
+  } catch (err) { $("#cat-error").textContent = err.message; }
+});
+$("#cat-delete").addEventListener("click", async () => {
+  if (!editingCat || !confirm(`Hapus kategori "${editingCat.name}"?`)) return;
+  try {
+    await api(`/api/categories/${editingCat.id}`, { method: "DELETE" });
+    cDlg.close();
+    toast("Kategori dihapus");
+    await refreshAll();
+  } catch (err) { $("#cat-error").textContent = err.message; }
+});
+
+$("#bulk-form").type.addEventListener("change", (e) => ($("#bulk-form").dataset.kind = e.target.value));
+$("#bulk-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { type: f.type.value, text: f.text.value, group: f.group.value, priority: f.priority.value, walletId: f.walletId.value || null };
+  try {
+    const { created } = await api("/api/categories/bulk", { method: "POST", body: JSON.stringify(body) });
+    $("#bulk-msg").className = "hint";
+    $("#bulk-msg").textContent = created.length ? `✓ ${created.length} kategori dibuat: ${created.map((c) => `${c.icon} ${c.name}`).join(", ")}` : "Tidak ada kategori baru (kosong atau sudah ada semua).";
+    if (created.length) f.text.value = "";
+    await refreshMeta();
+    renderSettings();
+  } catch (err) { $("#bulk-msg").className = "error"; $("#bulk-msg").textContent = err.message; }
+});
+
+// ---------------- Impor CSV ----------------
+let importText = "";
+$("#import-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  importText = await file.text();
+  const box = $("#import-preview");
+  box.innerHTML = `<p class="muted">Membaca file…</p>`;
+  try {
+    const p = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "text/csv" }, body: importText }).then((r) => r.json());
+    if (p.error) throw new Error(p.error);
+    box.innerHTML = `
+      <div class="import-box">
+        <p><b>${p.count} transaksi</b> siap diimpor${p.from ? ` (${fmtDate(p.from)} – ${fmtDate(p.to)})` : ""}.</p>
+        <p>Pemasukan ${rp(p.income)} · Pengeluaran ${rp(p.expense)}</p>
+        ${p.newCategories.length ? `<p>Kategori baru (${p.newCategories.length}): ${esc(p.newCategories.join(", "))}</p>` : ""}
+        ${p.newWallets.length ? `<p>Dompet baru: ${esc(p.newWallets.join(", "))}</p>` : ""}
+        ${p.skipped.length ? `<details><summary>${p.skipped.length} baris dilewati</summary><ul class="small">${p.skipped.slice(0, 50).map((s) => `<li>Baris ${s.line}: ${esc(s.reason)}</li>`).join("")}</ul></details>` : ""}
+        ${p.count ? `<button class="primary" id="import-go">Impor ${p.count} transaksi</button>` : ""}
+      </div>`;
+    $("#import-go")?.addEventListener("click", async () => {
+      $("#import-go").disabled = true;
+      try {
+        const r = await fetch("/api/import?commit=1", { method: "POST", headers: { "Content-Type": "text/csv" }, body: importText }).then((r) => r.json());
+        if (r.error) throw new Error(r.error);
+        box.innerHTML = `<p class="hint">✓ ${r.count} transaksi berhasil diimpor. Pemasukan hasil impor masuk ke dompet sesuai kolom Dompet/Wallet di file.</p>`;
+        $("#import-file").value = "";
+        await refreshMeta();
+        renderSettings();
+      } catch (err) { box.insertAdjacentHTML("beforeend", `<p class="error">${esc(err.message)}</p>`); }
+    });
+  } catch (err) {
+    box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+});
+
+// ---------------- Grafik & daftar batang ----------------
 function change(cur, prev) {
   if (!prev) return "";
   const p = Math.round(((cur - prev) / prev) * 100);
@@ -184,107 +733,6 @@ function bindTips(root) {
   });
 }
 
-// ---------------- Transaksi ----------------
-const form = $("#tx-form");
-function setTxType(type) {
-  state.txType = type;
-  form.classList.toggle("is-income", type === "income");
-  form.classList.toggle("is-expense", type === "expense");
-  $$("#tx-type button").forEach((b) => b.classList.toggle("active", b.dataset.type === type));
-}
-$$("#tx-type button").forEach((b) => b.addEventListener("click", () => setTxType(b.dataset.type)));
-form.category.addEventListener("change", () => {
-  const cat = state.meta.expenseCategories.find((c) => c.id === form.category.value);
-  if (cat) form.priority.value = cat.priority;
-});
-form.amount.addEventListener("input", () => {
-  const digits = form.amount.value.replace(/\D/g, "");
-  form.amount.value = digits ? Number(digits).toLocaleString("id-ID") : "";
-});
-
-function resetForm() {
-  state.editingId = null;
-  form.reset();
-  form.date.value = state.meta.today;
-  form.category.dispatchEvent(new Event("change"));
-  $("#form-title").textContent = "Catat Transaksi";
-  $("#submit-btn").textContent = "Simpan";
-  $("#cancel-edit").hidden = true;
-  $("#form-error").textContent = "";
-}
-$("#cancel-edit").addEventListener("click", resetForm);
-
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const body = {
-    type: state.txType,
-    amount: Number(form.amount.value.replace(/\D/g, "")),
-    date: form.date.value,
-    note: form.note.value,
-    member: form.member.value,
-    ...(state.txType === "income" ? { source: form.source.value } : { category: form.category.value, priority: form.priority.value }),
-  };
-  try {
-    if (state.editingId) await api(`/api/transactions/${state.editingId}`, { method: "PUT", body: JSON.stringify(body) });
-    else await api("/api/transactions", { method: "POST", body: JSON.stringify(body) });
-    const keepType = state.txType;
-    resetForm();
-    setTxType(keepType);
-    loadTransactions();
-  } catch (err) {
-    $("#form-error").textContent = err.message;
-  }
-});
-
-$("#filter-month").addEventListener("change", loadTransactions);
-$("#filter-type").addEventListener("change", loadTransactions);
-
-async function loadTransactions() {
-  const m = $("#filter-month").value;
-  const params = new URLSearchParams();
-  if (m) {
-    const [y, mo] = m.split("-").map(Number);
-    params.set("from", `${m}-01`);
-    params.set("to", `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, "0")}`);
-  }
-  if ($("#filter-type").value) params.set("type", $("#filter-type").value);
-  const list = await api(`/api/transactions?${params}`);
-  state.list = list;
-  $("#members").innerHTML = [...new Set(list.map((t) => t.member).filter(Boolean))].map((m) => `<option value="${esc(m)}">`).join("");
-  const tbody = $("#tx-table tbody");
-  tbody.innerHTML = list.length ? list.map((t) => `
-    <tr>
-      <td>${fmtDate(t.date)}</td>
-      <td>${esc(t.note) || '<span class="muted">—</span>'}${t.member ? ` <span class="muted small">· ${esc(t.member)}</span>` : ""}</td>
-      <td>${t.type === "income" ? `<span class="tag">Pemasukan</span> ${esc(label("incomeSources", t.source))}` : esc(label("expenseCategories", t.category))}</td>
-      <td>${t.type === "expense" ? esc(label("priorities", t.priority).split(" (")[0]) : ""}</td>
-      <td class="num ${t.type}">${t.type === "income" ? "+" : "−"}${rp(t.amount)}</td>
-      <td class="row-actions"><button data-edit="${t.id}">Ubah</button> <button data-del="${t.id}">Hapus</button></td>
-    </tr>`).join("") : `<tr><td colspan="6" class="empty">Belum ada transaksi.</td></tr>`;
-}
-
-$("#tx-table").addEventListener("click", async (e) => {
-  const editId = e.target.dataset.edit, delId = e.target.dataset.del;
-  if (delId && confirm("Hapus transaksi ini?")) {
-    await api(`/api/transactions/${delId}`, { method: "DELETE" });
-    loadTransactions();
-  }
-  if (editId) {
-    const t = state.list.find((x) => x.id === editId);
-    setTxType(t.type);
-    state.editingId = t.id;
-    form.amount.value = t.amount.toLocaleString("id-ID");
-    form.date.value = t.date;
-    form.note.value = t.note;
-    form.member.value = t.member;
-    if (t.type === "income") form.source.value = t.source;
-    else { form.category.value = t.category; form.priority.value = t.priority; }
-    $("#form-title").textContent = "Ubah Transaksi";
-    $("#submit-btn").textContent = "Simpan perubahan";
-    $("#cancel-edit").hidden = false;
-    form.scrollIntoView({ behavior: "smooth" });
-  }
-});
 
 // ---------------- Konsultan (chat) ----------------
 const CHAT_KEY = "kk-chat";
@@ -378,8 +826,9 @@ $("#clear-chat").addEventListener("click", () => { chat = []; saveChat(); render
 
 // ---------------- Mulai ----------------
 (async function init() {
-  state.meta = await api("/api/meta");
+  await refreshMeta();
   state.date = state.meta.today;
+  state.txMonth = state.meta.today.slice(0, 7);
   if (state.meta.authEnabled) {
     $("#logout").hidden = false;
     $("#logout").addEventListener("click", async () => {
@@ -387,13 +836,6 @@ $("#clear-chat").addEventListener("click", () => { chat = []; saveChat(); render
       location.replace("/login.html");
     });
   }
-  const opts = (list) => list.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join("");
-  form.source.innerHTML = opts(state.meta.incomeSources);
-  form.category.innerHTML = opts(state.meta.expenseCategories);
-  form.priority.innerHTML = opts(state.meta.priorities);
-  $("#filter-month").value = state.meta.today.slice(0, 7);
-  setTxType("expense");
-  resetForm();
   renderChat();
   loadSummary();
 })();

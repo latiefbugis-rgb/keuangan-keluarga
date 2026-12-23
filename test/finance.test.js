@@ -4,8 +4,8 @@ import { periodRange, shiftDate, summarize, insights, normalizeTransaction } fro
 import { sanitizeHistory, offlineAdvice } from "../lib/advisor.js";
 
 const tx = [
-  { type: "income", source: "gaji", amount: 10_000_000, date: "2026-12-01" },
-  { type: "income", source: "usaha", amount: 2_000_000, date: "2026-12-10" },
+  { type: "income", category: "in_gaji", amount: 10_000_000, date: "2026-12-01" },
+  { type: "income", category: "in_usaha", amount: 2_000_000, date: "2026-12-10" },
   { type: "expense", category: "makanan", priority: "wajib", amount: 3_000_000, date: "2026-12-02" },
   { type: "expense", category: "hiburan", priority: "keinginan", amount: 1_000_000, date: "2026-12-09" },
   { type: "expense", category: "tabungan", priority: "wajib", amount: 2_000_000, date: "2026-12-03" },
@@ -25,7 +25,8 @@ test("ringkasan bulanan", () => {
   assert.equal(s.totals.income, 12_000_000);
   assert.equal(s.totals.expense, 6_000_000);
   assert.equal(s.totals.balance, 6_000_000);
-  assert.equal(s.incomeBySource[0].id, "gaji");
+  assert.equal(s.incomeBySource[0].id, "in_gaji");
+  assert.equal(s.incomeBySource[0].icon, "💼");
   assert.equal(s.expenseByCategory[0].id, "makanan");
   assert.equal(s.expenseByPriority.find((p) => p.id === "wajib").amount, 5_000_000);
   assert.equal(s.allocation.find((a) => a.id === "tabungan").ofIncome, 16.7);
@@ -50,7 +51,7 @@ test("validasi transaksi", () => {
   const t = normalizeTransaction({ type: "expense", amount: "15000", date: "2026-12-01", category: "makan_luar" });
   assert.equal(t.priority, "keinginan");
   assert.throws(() => normalizeTransaction({ type: "expense", amount: -1, date: "2026-13-01", category: "x" }), /Jumlah/);
-  assert.throws(() => normalizeTransaction({ type: "income", amount: 1, date: "2026-12-01", source: "x" }), /Sumber/);
+  assert.throws(() => normalizeTransaction({ type: "income", amount: 1, date: "2026-12-01", category: "x" }), /Kategori pemasukan/);
 });
 
 test("penasihat offline & riwayat", () => {

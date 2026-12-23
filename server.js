@@ -4,9 +4,41 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { openStore } from "./lib/store.js";
 import { createAuth } from "./lib/auth.js";
-import { INCOME_SOURCES, EXPENSE_CATEGORIES, PRIORITIES, GROUPS } from "./lib/categories.js";
+import { PRIORITIES, GROUPS, UNASSIGNED, DEFAULT_CATEGORIES, DEFAULT_WALLETS, DEFAULT_SETTINGS } from "./lib/categories.js";
 import { summarize, insights, shiftDate, normalizeTransaction, isValidDate, toISO, PERIODS } from "./lib/finance.js";
+import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryList, migrateTransaction } from "./lib/wallets.js";
+import { readRows, planImport } from "./lib/importer.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+/** Isi kategori/dompet bawaan bila belum ada, dan ubah transaksi versi lama ke model baru. */
+export async function prepareStore(store) {
+  if (!(await store.getConfig("categories"))) await store.setConfig("categories", DEFAULT_CATEGORIES);
+  if (!(await store.getConfig("wallets"))) await store.setConfig("wallets", DEFAULT_WALLETS);
+  if (!(await store.getConfig("settings"))) await store.setConfig("settings", DEFAULT_SETTINGS);
+  for (const t of await store.all()) {
+    const m = migrateTransaction(t);
+    if (m) await store.update(t.id, (({ id, createdAt, ...rest }) => rest)(m));
+  }
+}
+
+async function loadConfig(store) {
+  const [categories, wallets, settings] = await Promise.all(
+    ["categories", "wallets", "settings"].map((k) => store.getConfig(k)));
+  return { categories: categories ?? DEFAULT_CATEGORIES, wallets: wallets ?? DEFAULT_WALLETS, settings: settings ?? DEFAULT_SETTINGS };
+}
+
+/** Dompet beserta saldo terkini; dompet "Belum dibagi" disertakan bila saldonya tidak nol. */
+function walletsWithBalance(transactions, wallets) {
+  const bal = balances(transactions, wallets);
+  const list = wallets.map((w) => ({ ...w, balance: bal.get(w.id) ?? 0 }));
+  const un = bal.get(UNASSIGNED) ?? 0;
+  return { wallets: list, unassigned: un, total: list.reduce((s, w) => s + w.balance, 0) + un };
+}
+
+const usesWallet = (t, id) =>
+  t.walletId === id || t.fromWalletId === id || t.toWalletId === id || (t.splits ?? []).some((s) => s.walletId === id);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -38,11 +70,127 @@ export function createApp(store, { password, secret } = {}) {
 
   const today = () => toISO(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
 
-  app.get("/api/meta", (_req, res) => {
+  app.get("/api/meta", async (_req, res) => {
+    const cfg = await loadConfig(store);
+    const w = walletsWithBalance(await store.all(), cfg.wallets);
     res.json({
-      incomeSources: INCOME_SOURCES, expenseCategories: EXPENSE_CATEGORIES, priorities: PRIORITIES, groups: GROUPS,
+      priorities: PRIORITIES, groups: GROUPS, unassignedId: UNASSIGNED,
+      categories: cfg.categories, ...w, settings: cfg.settings,
       today: today(), authEnabled: Boolean(password),
     });
+  });
+
+  // ---------- Dompet ----------
+  app.get("/api/wallets", async (_req, res) => {
+    const cfg = await loadConfig(store);
+    res.json({ ...walletsWithBalance(await store.all(), cfg.wallets), settings: cfg.settings });
+  });
+  app.post("/api/wallets", async (req, res) => {
+    const { wallets } = await loadConfig(store);
+    const w = normalizeWallet(req.body);
+    if (wallets.some((x) => x.name.toLowerCase() === w.name.toLowerCase())) throw httpError(409, "Nama dompet sudah dipakai.");
+    await store.setConfig("wallets", [...wallets, w]);
+    res.status(201).json(w);
+  });
+  app.put("/api/wallets/:id", async (req, res) => {
+    const { wallets } = await loadConfig(store);
+    const i = wallets.findIndex((x) => x.id === req.params.id);
+    if (i < 0) throw httpError(404, "Dompet tidak ditemukan.");
+    const w = normalizeWallet(req.body, wallets[i]);
+    if (wallets.some((x) => x.id !== w.id && x.name.toLowerCase() === w.name.toLowerCase())) throw httpError(409, "Nama dompet sudah dipakai.");
+    wallets[i] = w;
+    await store.setConfig("wallets", wallets);
+    res.json(w);
+  });
+  app.delete("/api/wallets/:id", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const id = req.params.id;
+    if (!cfg.wallets.some((w) => w.id === id)) throw httpError(404, "Dompet tidak ditemukan.");
+    if ((await store.all()).some((t) => usesWallet(t, id))) {
+      throw httpError(409, "Dompet ini sudah dipakai di transaksi. Pindahkan saldonya lalu ubah/hapus transaksinya dulu, atau cukup ganti namanya.");
+    }
+    await store.setConfig("wallets", cfg.wallets.filter((w) => w.id !== id));
+    await store.setConfig("categories", cfg.categories.map((c) => ({
+      ...c, ...(c.walletId === id ? { walletId: null } : {}), ...(c.directWalletId === id ? { directWalletId: null } : {}),
+    })));
+    if (cfg.settings.remainderWalletId === id) await store.setConfig("settings", { ...cfg.settings, remainderWalletId: null });
+    res.status(204).end();
+  });
+  app.put("/api/settings", async (req, res) => {
+    const { wallets, settings } = await loadConfig(store);
+    const rem = req.body?.remainderWalletId || null;
+    if (rem && !wallets.some((w) => w.id === rem)) throw httpError(400, "Dompet sisa tidak dikenal.");
+    const next = { ...settings, remainderWalletId: rem };
+    await store.setConfig("settings", next);
+    res.json(next);
+  });
+  app.post("/api/allocate", async (req, res) => {
+    const { categories, wallets, settings } = await loadConfig(store);
+    const cat = categories.find((c) => c.id === req.body?.category && c.type === "income");
+    res.json({ splits: allocate(req.body?.amount, cat, wallets, settings) });
+  });
+
+  // ---------- Kategori ----------
+  app.post("/api/categories", async (req, res) => {
+    const { categories, wallets } = await loadConfig(store);
+    const c = normalizeCategory(req.body, wallets);
+    if (categories.some((x) => x.type === c.type && x.name.toLowerCase() === c.name.toLowerCase())) throw httpError(409, "Nama kategori sudah ada.");
+    await store.setConfig("categories", [...categories, c]);
+    res.status(201).json(c);
+  });
+  app.post("/api/categories/bulk", async (req, res) => {
+    const { categories, wallets } = await loadConfig(store);
+    const type = req.body?.type;
+    const defaults = type === "expense"
+      ? { group: req.body?.group || "kebutuhan", priority: req.body?.priority || "penting", walletId: req.body?.walletId || null }
+      : { directWalletId: req.body?.directWalletId || null };
+    const created = parseCategoryList(req.body?.text, type, categories, defaults).map((c) => normalizeCategory(c, wallets));
+    await store.setConfig("categories", [...categories, ...created]);
+    res.status(201).json({ created });
+  });
+  app.put("/api/categories/:id", async (req, res) => {
+    const { categories, wallets } = await loadConfig(store);
+    const i = categories.findIndex((x) => x.id === req.params.id);
+    if (i < 0) throw httpError(404, "Kategori tidak ditemukan.");
+    const c = normalizeCategory(req.body, wallets, categories[i]);
+    if (categories.some((x) => x.id !== c.id && x.type === c.type && x.name.toLowerCase() === c.name.toLowerCase())) throw httpError(409, "Nama kategori sudah ada.");
+    categories[i] = c;
+    await store.setConfig("categories", categories);
+    res.json(c);
+  });
+  app.delete("/api/categories/:id", async (req, res) => {
+    const { categories } = await loadConfig(store);
+    const cat = categories.find((x) => x.id === req.params.id);
+    if (!cat) throw httpError(404, "Kategori tidak ditemukan.");
+    const used = (await store.all()).filter((t) => t.category === cat.id).length;
+    if (used) throw httpError(409, `Kategori ini dipakai di ${used} transaksi. Ubah kategori transaksinya dulu, atau cukup ganti nama/ikonnya.`);
+    if (categories.filter((c) => c.type === cat.type).length <= 1) throw httpError(409, "Minimal harus ada satu kategori.");
+    await store.setConfig("categories", categories.filter((c) => c.id !== cat.id));
+    res.status(204).end();
+  });
+
+  // ---------- Impor CSV ----------
+  app.post("/api/import", express.text({ type: "*/*", limit: "5mb" }), async (req, res) => {
+    const text = typeof req.body === "string" ? req.body : "";
+    const { records, skipped } = readRows(text);
+    const cfg = await loadConfig(store);
+    const plan = planImport(records, cfg);
+    const summary = {
+      count: plan.transactions.length,
+      income: plan.transactions.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0),
+      expense: plan.transactions.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0),
+      from: plan.transactions.map((t) => t.date).sort()[0] ?? null,
+      to: plan.transactions.map((t) => t.date).sort().at(-1) ?? null,
+      newCategories: plan.newCategories.map((c) => `${c.icon} ${c.name}`),
+      newWallets: plan.newWallets.map((w) => w.name),
+      skipped,
+    };
+    if (req.query.commit !== "1") return res.json({ preview: true, ...summary });
+    if (!plan.transactions.length) throw httpError(400, "Tidak ada transaksi yang bisa diimpor.");
+    await store.setConfig("wallets", [...cfg.wallets, ...plan.newWallets]);
+    await store.setConfig("categories", [...cfg.categories, ...plan.newCategories]);
+    await store.addMany(plan.transactions);
+    res.json({ preview: false, ...summary });
   });
 
   app.get("/api/transactions", async (req, res) => {
@@ -50,12 +198,23 @@ export function createApp(store, { password, secret } = {}) {
     res.json(await store.list({ type, from, to }));
   });
 
+  app.post("/api/transactions/check", async (req, res) => {
+    // Cek saldo dompet sebelum pengeluaran/pindah dana disimpan.
+    const cfg = await loadConfig(store);
+    const t = normalizeTransaction(req.body, cfg);
+    const others = (await store.all()).filter((x) => x.id !== req.body?.id);
+    const bal = balances(others, cfg.wallets);
+    const from = t.type === "expense" ? t.walletId : t.type === "transfer" ? t.fromWalletId : null;
+    const available = from ? bal.get(from) ?? 0 : null;
+    res.json({ walletId: from, available, enough: from ? available >= t.amount : true });
+  });
+
   app.post("/api/transactions", async (req, res) => {
-    res.status(201).json(await store.add(normalizeTransaction(req.body)));
+    res.status(201).json(await store.add(normalizeTransaction(req.body, await loadConfig(store))));
   });
 
   app.put("/api/transactions/:id", async (req, res) => {
-    const rec = await store.update(req.params.id, normalizeTransaction(req.body));
+    const rec = await store.update(req.params.id, normalizeTransaction(req.body, await loadConfig(store)));
     if (!rec) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
     res.json(rec);
   });
@@ -69,10 +228,12 @@ export function createApp(store, { password, secret } = {}) {
     const period = PERIODS.includes(req.query.period) ? req.query.period : "month";
     const date = isValidDate(req.query.date) ? req.query.date : today();
     const all = await store.all();
-    const current = summarize(all, period, date);
-    const previous = summarize(all, period, shiftDate(period, date, -1));
+    const cfg = await loadConfig(store);
+    const current = summarize(all, period, date, cfg.categories);
+    const previous = summarize(all, period, shiftDate(period, date, -1), cfg.categories);
     res.json({
       ...current,
+      walletBalances: walletsWithBalance(all, cfg.wallets),
       previousTotals: previous.totals,
       prevDate: shiftDate(period, date, -1),
       nextDate: shiftDate(period, date, 1),
@@ -86,11 +247,11 @@ export function createApp(store, { password, secret } = {}) {
     if (!history.length || history.at(-1).role !== "user") {
       return res.status(400).json({ error: "Kirim minimal satu pesan dari pengguna." });
     }
-    const transactions = await store.all();
+    const data = { transactions: await store.all(), ...(await loadConfig(store)) };
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     try {
-      const { source } = await streamAdvice(history, transactions, (text) => send("text", text), today());
+      const { source } = await streamAdvice(history, data, (text) => send("text", text), today());
       send("done", { source });
     } catch (err) {
       console.error("[chat]", err);
@@ -118,6 +279,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const store = await openStore(path.join(here, "data", "db.json"));
+  await prepareStore(store);
   const port = Number(process.env.PORT) || 3000;
   createApp(store, { password, secret: process.env.SESSION_SECRET }).listen(port, () => {
     console.log(`Keuangan Keluarga berjalan di http://localhost:${port}`);

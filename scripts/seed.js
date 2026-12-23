@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { openStore } from "../lib/store.js";
-import { findCategory } from "../lib/categories.js";
+import { DEFAULT_CATEGORIES, DEFAULT_WALLETS, DEFAULT_SETTINGS } from "../lib/categories.js";
+import { allocate, balances } from "../lib/wallets.js";
 import { toISO } from "../lib/finance.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,9 +21,17 @@ const add = (date, t) => {
   if (date > toISO(now)) return;
   tx.push({ id: crypto.randomUUID(), date, member: "", note: "", createdAt: new Date().toISOString(), ...t });
 };
-const income = (date, source, amount, note, member) => add(date, { type: "income", source, amount, note, member });
+const cat = (id) => DEFAULT_CATEGORIES.find((c) => c.id === id);
+const income = (date, source, amount, note, member) => {
+  const category = `in_${source}`;
+  add(date, { type: "income", category, amount, note, member, splits: allocate(amount, cat(category), DEFAULT_WALLETS, DEFAULT_SETTINGS) });
+};
 const expense = (date, category, amount, note, member = "") =>
-  add(date, { type: "expense", category, priority: findCategory(category).priority, amount, note, member });
+  add(date, { type: "expense", category, priority: cat(category).priority, walletId: cat(category).walletId, amount, note, member });
+
+// Contoh pindah dana antar dompet karena kebutuhan mendadak
+const transferDay = toISO(new Date(Date.UTC(now.getFullYear(), now.getMonth(), Math.min(now.getDate(), 8))));
+add(transferDay, { type: "transfer", fromWalletId: "w_keinginan", toWalletId: "w_kebutuhan", amount: 500000, note: "Tambahan untuk biaya berobat" });
 
 for (let m = 2; m >= 0; m--) {
   const y = now.getFullYear(), mo = now.getMonth() - m;
@@ -49,6 +58,16 @@ for (let m = 2; m >= 0; m--) {
   expense(day(20), "rumah_tangga", between(150000, 350000), "Sabun, deterjen, dll");
 }
 
+// Tutup kekurangan dompet Kebutuhan dari dompet Keinginan, seperti yang biasa dilakukan keluarga.
+for (let m = 2; m >= 0; m--) {
+  const end = toISO(new Date(Date.UTC(now.getFullYear(), now.getMonth() - m + 1, 0)));
+  const short = -(balances(tx.filter((t) => t.date <= end), DEFAULT_WALLETS).get("w_kebutuhan") ?? 0);
+  if (short > 0) add(m === 0 ? toISO(now) : end, { type: "transfer", fromWalletId: "w_keinginan", toWalletId: "w_kebutuhan", amount: Math.ceil(short / 50000) * 50000, note: "Menutup kekurangan pos kebutuhan" });
+}
+
+await store.setConfig("categories", DEFAULT_CATEGORIES);
+await store.setConfig("wallets", DEFAULT_WALLETS);
+await store.setConfig("settings", DEFAULT_SETTINGS);
 await store.replaceAll(tx);
 console.log(`Data contoh dibuat: ${tx.length} transaksi -> ${store.description}`);
 await store.close();

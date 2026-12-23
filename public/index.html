@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1b64be">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -13,13 +13,21 @@
 </head>
 <body>
   <header class="topbar">
-    <h1><img src="icon.svg" alt="" width="28" height="28"> Keuangan Keluarga <button id="logout" class="link small" hidden>Keluar</button></h1>
+    <h1><img src="icon.svg" alt="" width="28" height="28"> Keuangan Keluarga</h1>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="dashboard" aria-selected="true"><span class="ico">📊</span>Ringkasan</button>
       <button role="tab" data-tab="transactions" aria-selected="false"><span class="ico">📝</span>Transaksi</button>
+      <span class="fab-slot" aria-hidden="true"></span>
+      <button role="tab" data-tab="wallets" aria-selected="false"><span class="ico">👛</span>Dompet</button>
       <button role="tab" data-tab="chat" aria-selected="false"><span class="ico">💬</span>Konsultan</button>
     </nav>
+    <div class="top-actions">
+      <button class="icon-btn" data-tab-link="settings" title="Kategori & impor" aria-label="Pengaturan kategori dan impor">⚙️</button>
+      <button id="logout" class="link small" hidden>Keluar</button>
+    </div>
   </header>
+
+  <button class="fab" id="fab" aria-label="Catat transaksi">+</button>
 
   <main>
     <!-- ============ RINGKASAN ============ -->
@@ -43,6 +51,14 @@
 
       <div class="card">
         <div class="card-head">
+          <h2>Saldo Dompet</h2>
+          <button class="link" data-tab-link="wallets">Kelola dompet →</button>
+        </div>
+        <div id="dash-wallets" class="wallet-strip"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <h2>Pemasukan vs Pengeluaran</h2>
           <div class="legend"><span><i class="sw income"></i>Pemasukan</span><span><i class="sw expense"></i>Pengeluaran</span></div>
         </div>
@@ -57,14 +73,14 @@
         </div>
         <div class="card">
           <h2>Pembagian dari Pemasukan</h2>
-          <p class="muted small">Ke mana pemasukan periode ini dialokasikan, dibandingkan patokan 50/30/20.</p>
+          <p class="muted small">Pengeluaran periode ini dikelompokkan menurut kebutuhan/keinginan/tabungan, dibandingkan patokan 50/30/20.</p>
           <div id="allocation"></div>
         </div>
       </div>
 
       <div class="grid2">
         <div class="card">
-          <h2>Pengeluaran per Jenis</h2>
+          <h2>Pengeluaran per Kategori</h2>
           <div id="expense-categories" class="barlist"></div>
         </div>
         <div class="card">
@@ -78,53 +94,62 @@
       <div class="card">
         <h2>Catatan &amp; Saran Otomatis</h2>
         <ul id="insights" class="insights"></ul>
-        <button class="primary" id="ask-advisor">Diskusikan dengan Konsultan →</button>
+        <button class="primary" data-tab-link="chat">Diskusikan dengan Konsultan →</button>
       </div>
     </section>
 
     <!-- ============ TRANSAKSI ============ -->
     <section id="tab-transactions" class="tab-panel" hidden>
-      <div class="card">
-        <h2 id="form-title">Catat Transaksi</h2>
-        <form id="tx-form" autocomplete="off">
-          <div class="segmented" id="tx-type">
-            <button type="button" data-type="income">Pemasukan</button>
-            <button type="button" data-type="expense" class="active">Pengeluaran</button>
-          </div>
-          <div class="form-grid">
-            <label>Jumlah (Rp)<input name="amount" inputmode="numeric" required placeholder="cth. 150.000"></label>
-            <label>Tanggal<input name="date" type="date" required></label>
-            <label class="only-income">Sumber pemasukan<select name="source"></select></label>
-            <label class="only-expense">Jenis pengeluaran<select name="category"></select></label>
-            <label class="only-expense">Prioritas<select name="priority"></select></label>
-            <label>Anggota keluarga<input name="member" list="members" placeholder="cth. Ayah, Ibu, Kakak"></label>
-            <label class="wide">Keterangan<input name="note" maxlength="200" placeholder="cth. Belanja mingguan di pasar"></label>
-          </div>
-          <datalist id="members"></datalist>
-          <p class="error" id="form-error" role="alert"></p>
-          <div class="actions">
-            <button type="submit" class="primary" id="submit-btn">Simpan</button>
-            <button type="button" id="cancel-edit" hidden>Batal ubah</button>
-          </div>
-        </form>
+      <div class="toolbar">
+        <div class="period-nav month-nav">
+          <button id="tx-prev" aria-label="Bulan sebelumnya">‹</button>
+          <span id="tx-month-label">…</span>
+          <button id="tx-next" aria-label="Bulan berikutnya">›</button>
+          <button id="tx-this-month" class="link">Bulan ini</button>
+        </div>
+        <div class="filters">
+          <input type="search" id="tx-search" placeholder="Cari catatan / kategori…" aria-label="Cari transaksi">
+          <select id="tx-type" aria-label="Jenis">
+            <option value="">Semua jenis</option>
+            <option value="income">Pemasukan</option>
+            <option value="expense">Pengeluaran</option>
+            <option value="transfer">Pindah dana</option>
+          </select>
+          <select id="tx-wallet" aria-label="Dompet"></select>
+        </div>
       </div>
+      <div class="card month-summary" id="tx-summary"></div>
+      <div id="tx-days"></div>
+    </section>
+
+    <!-- ============ DOMPET ============ -->
+    <section id="tab-wallets" class="tab-panel" hidden>
+      <div class="card total-card">
+        <div>
+          <div class="muted small">Total saldo semua dompet</div>
+          <div class="big-number" id="wallet-total">…</div>
+        </div>
+        <div class="actions">
+          <button class="primary" id="btn-transfer">⇄ Pindahkan dana</button>
+          <button id="btn-new-wallet">+ Dompet baru</button>
+        </div>
+      </div>
+      <div id="unassigned-box"></div>
+      <div id="wallet-list" class="wallet-grid"></div>
 
       <div class="card">
-        <div class="card-head">
-          <h2>Riwayat Transaksi</h2>
-          <div class="filters">
-            <input type="month" id="filter-month" aria-label="Bulan">
-            <select id="filter-type" aria-label="Jenis">
-              <option value="">Semua</option>
-              <option value="income">Pemasukan</option>
-              <option value="expense">Pengeluaran</option>
-            </select>
-          </div>
+        <h2>Aturan Pembagian Pemasukan</h2>
+        <p class="muted small">Setiap pemasukan otomatis diusulkan untuk dibagi ke dompet sesuai aturan ini (nominal tetap diisi dulu, lalu persentase dari sisanya). Usulan tetap bisa diubah sebelum disimpan. Kategori pemasukan tertentu bisa langsung diarahkan ke satu dompet di menu ⚙️ Kategori.</p>
+        <div id="rules-summary"></div>
+        <label class="inline">Sisa pembagian masuk ke
+          <select id="remainder-wallet"></select>
+        </label>
+        <h3>Simulasi</h3>
+        <div class="sim">
+          <label>Jika menerima (Rp)<input id="sim-amount" inputmode="numeric" placeholder="cth. 10.000.000"></label>
+          <label>dari kategori<select id="sim-category"></select></label>
         </div>
-        <div class="table-wrap"><table id="tx-table">
-          <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Prioritas</th><th class="num">Jumlah</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table></div>
+        <div id="sim-result" class="barlist"></div>
       </div>
     </section>
 
@@ -138,9 +163,9 @@
         <div id="chat-log" class="chat-log" aria-live="polite"></div>
         <div class="chips" id="chips">
           <button>Bagaimana kondisi keuangan kami bulan ini?</button>
+          <button>Bagaimana saldo dompet kami?</button>
           <button>Pos pengeluaran mana yang bisa dihemat?</button>
           <button>Berapa dana darurat yang ideal untuk kami?</button>
-          <button>Bagaimana sebaiknya membagi gaji bulan depan?</button>
           <button>Apakah cicilan kami masih aman?</button>
         </div>
         <form id="chat-form" class="chat-form">
@@ -150,9 +175,150 @@
         <p class="muted small">Saran bersifat edukatif, bukan pengganti perencana keuangan bersertifikat.</p>
       </div>
     </section>
+
+    <!-- ============ PENGATURAN: KATEGORI & IMPOR ============ -->
+    <section id="tab-settings" class="tab-panel" hidden>
+      <div class="card">
+        <div class="card-head">
+          <h2>Kategori Pengeluaran</h2>
+          <button data-new-category="expense">+ Kategori</button>
+        </div>
+        <div id="cat-expense" class="cat-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Kategori Pemasukan</h2>
+          <button data-new-category="income">+ Kategori</button>
+        </div>
+        <div id="cat-income" class="cat-list"></div>
+      </div>
+
+      <div class="card">
+        <h2>Buat Kategori dari Daftar</h2>
+        <p class="muted small">Tulis atau tempel daftar kategori, satu per baris. Emoji di awal baris dipakai sebagai ikon, mis. <code>🍚 Belanja dapur</code>. Nama yang sudah ada dilewati.</p>
+        <form id="bulk-form">
+          <div class="form-grid">
+            <label>Jenis
+              <select name="type"><option value="expense">Pengeluaran</option><option value="income">Pemasukan</option></select>
+            </label>
+            <label class="only-expense">Kelompok<select name="group"></select></label>
+            <label class="only-expense">Prioritas<select name="priority"></select></label>
+            <label class="only-expense">Dompet bawaan<select name="walletId"></select></label>
+            <label class="wide">Daftar kategori<textarea name="text" rows="6" placeholder="🍚 Belanja dapur&#10;🎓 Uang sekolah&#10;⛽ Bensin&#10;Arisan"></textarea></label>
+          </div>
+          <p class="error" id="bulk-msg" role="status"></p>
+          <button class="primary" type="submit">Buat kategori</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Impor dari Money Lover / Spreadsheet</h2>
+        <p class="muted small">Di Money Lover: menu <b>Akun → Ekspor ke CSV</b> (atau Excel lalu simpan sebagai CSV). File lain juga bisa, asalkan punya kolom <b>Tanggal/Date</b>, <b>Kategori/Category</b>, dan <b>Jumlah/Amount</b> (angka negatif = pengeluaran), serta opsional <b>Dompet/Wallet</b> dan <b>Catatan/Note</b>. Kategori dan dompet yang belum ada akan dibuat otomatis.</p>
+        <input type="file" id="import-file" accept=".csv,text/csv,text/plain">
+        <div id="import-preview"></div>
+      </div>
+    </section>
   </main>
 
+  <!-- ============ DIALOG TRANSAKSI ============ -->
+  <dialog id="tx-dialog" class="sheet">
+    <form id="tx-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="tx-title">Catat Transaksi</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <div class="segmented full" id="tx-kind">
+        <button type="button" data-type="expense">Pengeluaran</button>
+        <button type="button" data-type="income">Pemasukan</button>
+        <button type="button" data-type="transfer">Pindah dana</button>
+      </div>
+      <div class="form-grid">
+        <label>Jumlah (Rp)<input name="amount" inputmode="numeric" required placeholder="cth. 150.000" class="amount-input"></label>
+        <label>Tanggal<input name="date" type="date" required></label>
+        <label class="only-income only-expense">Kategori<select name="category"></select></label>
+        <label class="only-expense">Prioritas<select name="priority"></select></label>
+        <label class="only-expense">Diambil dari dompet<select name="walletId"></select></label>
+        <label class="only-transfer">Dari dompet<select name="fromWalletId"></select></label>
+        <label class="only-transfer">Ke dompet<select name="toWalletId"></select></label>
+        <label>Anggota keluarga<input name="member" list="members" placeholder="cth. Ayah, Ibu"></label>
+        <label class="wide">Catatan<input name="note" maxlength="200" placeholder="cth. Belanja mingguan di pasar"></label>
+      </div>
+      <p class="hint" id="wallet-hint"></p>
+
+      <div class="only-income splits">
+        <div class="card-head">
+          <h3>Dibagi ke dompet</h3>
+          <button type="button" class="link small" id="recalc">↻ Hitung ulang sesuai aturan</button>
+        </div>
+        <div id="split-rows"></div>
+        <p class="hint" id="split-left"></p>
+      </div>
+
+      <datalist id="members"></datalist>
+      <p class="error" id="tx-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary" id="tx-submit">Simpan</button>
+        <button type="button" data-close>Batal</button>
+        <button type="button" class="danger" id="tx-delete" hidden>Hapus</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ DIALOG DOMPET ============ -->
+  <dialog id="wallet-dialog" class="sheet">
+    <form id="wallet-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="wallet-title">Dompet Baru</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <div class="form-grid">
+        <label class="wide">Nama dompet / pos<input name="name" required maxlength="40" placeholder="cth. Dapur, Sekolah Anak, Tabungan Haji"></label>
+        <div class="wide icon-field" data-icon-field></div>
+        <label>Aturan pembagian
+          <select name="mode">
+            <option value="percent">Persentase dari pemasukan</option>
+            <option value="fixed">Nominal tetap per pemasukan</option>
+            <option value="none">Tidak dibagi otomatis</option>
+          </select>
+        </label>
+        <label class="rule-value">Nilai<input name="value" inputmode="decimal" placeholder="cth. 30"></label>
+        <label>Saldo awal (Rp)<input name="initialBalance" inputmode="numeric" placeholder="0"></label>
+      </div>
+      <p class="error" id="wallet-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary">Simpan</button>
+        <button type="button" data-close>Batal</button>
+        <button type="button" class="danger" id="wallet-delete" hidden>Hapus</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ DIALOG KATEGORI ============ -->
+  <dialog id="cat-dialog" class="sheet">
+    <form id="cat-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="cat-title">Kategori Baru</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <div class="form-grid">
+        <label class="wide">Nama kategori<input name="name" required maxlength="50"></label>
+        <div class="wide icon-field" data-icon-field></div>
+        <label class="only-expense">Kelompok (50/30/20)<select name="group"></select></label>
+        <label class="only-expense">Prioritas bawaan<select name="priority"></select></label>
+        <label class="only-expense">Dompet bawaan<select name="walletId"></select></label>
+        <label class="only-income wide">Pembagian ke dompet<select name="directWalletId"></select></label>
+      </div>
+      <p class="error" id="cat-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary">Simpan</button>
+        <button type="button" data-close>Batal</button>
+        <button type="button" class="danger" id="cat-delete" hidden>Hapus</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="tooltip" class="tooltip" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>
