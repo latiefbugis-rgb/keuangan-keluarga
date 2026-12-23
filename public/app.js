@@ -277,7 +277,7 @@ $("#recalc").addEventListener("click", recalcSplits);
 function renderSplitRows(splits) {
   const val = (id) => splits.find((s) => s.walletId === id)?.amount ?? 0;
   $("#split-rows").innerHTML = state.meta.wallets.map((w) => `
-    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : ""}</small></span>
+    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : w.id === state.meta.settings.remainderWalletId ? "sisa" : ""}</small></span>
       <input data-wallet="${w.id}" inputmode="numeric" value="${fmtInput(val(w.id))}" placeholder="0"></label>`).join("");
   updateSplitLeft();
 }
@@ -364,7 +364,8 @@ $("#tx-delete").addEventListener("click", async () => {
 
 // ---------------- Dompet ----------------
 const ruleText = (w) =>
-  w.allocation.mode === "percent" ? `${w.allocation.value}% dari setiap pemasukan`
+  w.id === state.meta.settings.remainderWalletId && w.allocation.mode === "none" ? "Menerima sisa pembagian"
+  : w.allocation.mode === "percent" ? `${w.allocation.value}% dari setiap pemasukan`
   : w.allocation.mode === "fixed" ? `${rp(w.allocation.value)} tetap dari setiap pemasukan` : "Tidak dibagi otomatis";
 
 function renderWallets() {
@@ -575,6 +576,49 @@ $("#bulk-form").addEventListener("submit", async (e) => {
     await refreshMeta();
     renderSettings();
   } catch (err) { $("#bulk-msg").className = "error"; $("#bulk-msg").textContent = err.message; }
+});
+
+// ---------------- Tempel Rencana ----------------
+async function postPlan(commit) {
+  const r = await fetch(`/api/plan${commit ? "?commit=1" : ""}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("#plan-text").value }),
+  });
+  if (r.status === 401) location.replace("/login.html");
+  return { ok: r.ok, body: await r.json() };
+}
+const planList = (items, cls = "") => `<ul class="plan-list ${cls}">${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+$("#plan-preview").addEventListener("click", async () => {
+  const box = $("#plan-result");
+  if (!$("#plan-text").value.trim()) { box.innerHTML = `<p class="error">Tempel rencananya dulu.</p>`; return; }
+  const { ok, body } = await postPlan(false);
+  if (!ok) {
+    box.innerHTML = `<div class="import-box"><p class="error">${esc(body.error)}</p>${planList((body.errors ?? []).map((e) => (e.line ? `Baris ${e.line}: ` : "") + e.msg), "errors")}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="import-box">
+    <p><b>${body.changes.length} perubahan</b> akan diterapkan:</p>${planList(body.changes)}
+    ${body.warnings.length ? `<p class="hint warn">Perhatian:</p>${planList(body.warnings)}` : ""}
+    <button class="primary" id="plan-apply">Terapkan rencana</button></div>`;
+  $("#plan-apply").addEventListener("click", async () => {
+    $("#plan-apply").disabled = true;
+    const res = await postPlan(true);
+    if (!res.ok) { box.innerHTML = `<p class="error">${esc(res.body.error)}</p>`; return; }
+    box.innerHTML = `<p class="hint">✓ Rencana diterapkan (${res.body.changes.length} perubahan). Cek hasilnya di tab Dompet.</p>`;
+    toast("Rencana diterapkan");
+    await refreshMeta();
+    renderSettings();
+  });
+});
+$("#plan-export").addEventListener("click", async () => {
+  const { text } = await api("/api/plan");
+  $("#plan-text").value = text;
+  $("#plan-result").innerHTML = `<p class="hint">Ini pengaturan Anda saat ini. Ubah langsung di sini, atau salin dan kirim ke konsultan untuk didiskusikan.</p>`;
+});
+$("#plan-copy").addEventListener("click", async () => {
+  const t = $("#plan-text");
+  if (!t.value.trim()) { const { text } = await api("/api/plan"); t.value = text; }
+  try { await navigator.clipboard.writeText(t.value); toast("Rencana disalin"); }
+  catch { t.select(); document.execCommand("copy"); toast("Rencana disalin"); }
 });
 
 // ---------------- Impor CSV ----------------

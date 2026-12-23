@@ -8,6 +8,7 @@ import { PRIORITIES, GROUPS, UNASSIGNED, DEFAULT_CATEGORIES, DEFAULT_WALLETS, DE
 import { summarize, insights, shiftDate, normalizeTransaction, isValidDate, toISO, PERIODS } from "./lib/finance.js";
 import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryList, migrateTransaction } from "./lib/wallets.js";
 import { readRows, planImport } from "./lib/importer.js";
+import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
@@ -187,6 +188,21 @@ export function createApp(store, { password, secret } = {}) {
     if (categories.filter((c) => c.type === cat.type).length <= 1) throw httpError(409, "Minimal harus ada satu kategori.");
     await store.setConfig("categories", categories.filter((c) => c.id !== cat.id));
     res.status(204).end();
+  });
+
+  // ---------- Tempel Rencana ----------
+  app.get("/api/plan", async (_req, res) => {
+    res.json({ text: exportPlan(await loadConfig(store)) });
+  });
+  app.post("/api/plan", async (req, res) => {
+    const result = applyPlan(parsePlan(req.body?.text), await loadConfig(store));
+    if (!result.ok) return res.status(400).json({ error: "Rencana belum bisa diterapkan.", errors: result.errors });
+    const { changes, warnings } = result;
+    if (req.query.commit !== "1") return res.json({ preview: true, changes, warnings });
+    await store.setConfig("wallets", result.wallets);
+    await store.setConfig("categories", result.categories);
+    await store.setConfig("settings", result.settings);
+    res.json({ preview: false, changes, warnings });
   });
 
   // ---------- Impor CSV ----------

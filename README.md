@@ -13,6 +13,26 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 - Saat mencatat pengeluaran, **pilih dompetnya**; muncul peringatan bila saldonya tidak cukup
 - Simulasi pembagian: "kalau menerima Rp10 juta, masuk ke mana saja?"
 
+**Tempel Rencana** (menu ⚙️)
+- Tempel satu blok teks untuk membuat/mengubah dompet, aturan pembagian, kategori, dan prioritas sekaligus, misalnya hasil diskusi dengan konsultan. Ada pratinjau sebelum diterapkan; tidak ada yang dihapus, saldo tetap aman
+- "Isi dengan rencana saat ini" menampilkan pengaturan sekarang dalam format yang sama, untuk diubah atau didiskusikan
+
+```
+[DOMPET]
+🏠 Kebutuhan | 50%
+🎓 Sekolah Anak | Rp1.000.000
+💰 Tabungan | 20%
+🎉 Jajan & Hiburan | sisa
+
+[PENGELUARAN]
+🍚 Belanja dapur | Kebutuhan | wajib
+🎬 Nonton | Jajan & Hiburan | keinginan
+
+[PEMASUKAN]
+💼 Gaji
+🏪 Usaha istri | Tabungan
+```
+
 **Kategori & impor**
 - Kategori pemasukan dan pengeluaran bisa **ditambah, diubah, dihapus**, lengkap dengan **ikon emoji** pilihan sendiri, kelompok 50/30/20, prioritas, dan dompet bawaan
 - **Buat kategori dari daftar**: tempel daftar (satu per baris, emoji di depan jadi ikon)
@@ -98,6 +118,7 @@ vercel.json          Pengaturan Vercel
 lib/categories.js    Kategori & dompet bawaan, prioritas, patokan 50/30/20
 lib/wallets.js       Pembagian pemasukan, saldo dompet, validasi dompet/kategori
 lib/importer.js      Baca CSV (Money Lover/spreadsheet) dan rencanakan impor
+lib/plan.js          Tempel Rencana: baca, terapkan, dan ekspor rencana
 lib/finance.js       Perhitungan periode, ringkasan, alokasi, wawasan, validasi
 lib/advisor.js       Konsultan: Claude (streaming) + saran offline
 lib/store.js         Penyimpanan: file JSON atau PostgreSQL
@@ -123,6 +144,7 @@ Uji PostgreSQL: `TEST_DATABASE_URL=postgresql://... npm test`.
 | POST | `/api/allocate` | Usulan pembagian `{amount, category}` |
 | POST/PUT/DELETE | `/api/categories[/:id]` | Kelola kategori |
 | POST | `/api/categories/bulk` | Buat kategori dari daftar teks |
+| GET/POST | `/api/plan[?commit=1]` | Rencana saat ini / pratinjau & terapkan rencana `{text}` |
 | POST | `/api/import[?commit=1]` | Pratinjau / simpan impor CSV (body: teks CSV) |
 | PUT/DELETE | `/api/transactions/:id` | Ubah / hapus |
 | GET | `/api/summary?period=day\|week\|month\|year&date=YYYY-MM-DD` | Ringkasan periode |

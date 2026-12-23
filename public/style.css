@@ -336,3 +336,10 @@ dialog.sheet form { padding: 1rem 1.25rem 1.25rem; }
   .day-num { font-size: 1.7rem; }
   .toast { bottom: 6.5rem; }
 }
+
+#plan-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; line-height: 1.5; margin-bottom: .5rem; }
+.plan-list { margin: .3rem 0 .6rem; padding-left: 1.2rem; font-size: .88rem; }
+.plan-list li { margin: .15rem 0; }
+.plan-list.errors { color: var(--critical); }
+#plan-card details ul { padding-left: 1.2rem; }
+#plan-card details li { margin: .3rem 0; }

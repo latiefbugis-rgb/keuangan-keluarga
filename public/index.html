@@ -178,6 +178,38 @@
 
     <!-- ============ PENGATURAN: KATEGORI & IMPOR ============ -->
     <section id="tab-settings" class="tab-panel" hidden>
+      <div class="card" id="plan-card">
+        <h2>📋 Tempel Rencana</h2>
+        <p class="muted small">Tempel rencana keuangan (mis. hasil diskusi dengan konsultan) untuk membuat atau mengubah <b>dompet, aturan pembagian, kategori, dan prioritas</b> sekaligus. Dompet dan kategori dicocokkan berdasarkan nama; yang belum ada dibuat, tidak ada yang dihapus, dan saldo tetap aman.</p>
+        <textarea id="plan-text" rows="10" spellcheck="false" placeholder="[DOMPET]
+🏠 Kebutuhan Pokok | 50%
+🎓 Sekolah Anak | Rp1.000.000
+💰 Tabungan | 20%
+🎉 Jajan &amp; Hiburan | sisa
+
+[PENGELUARAN]
+🍚 Belanja dapur | Kebutuhan Pokok | wajib
+🎬 Nonton | Jajan &amp; Hiburan | keinginan
+
+[PEMASUKAN]
+💼 Gaji
+🏪 Usaha | Tabungan"></textarea>
+        <div class="actions">
+          <button class="primary" id="plan-preview">Lihat pratinjau</button>
+          <button id="plan-export">Isi dengan rencana saat ini</button>
+          <button class="link" id="plan-copy">Salin</button>
+        </div>
+        <div id="plan-result"></div>
+        <details class="small">
+          <summary>Cara menulis rencana</summary>
+          <ul>
+            <li><b>[DOMPET]</b>: <code>ikon Nama | aturan</code>. Aturan: <code>30%</code>, <code>Rp1.000.000</code> / <code>1 jt</code> / <code>500rb</code> (nominal tetap), <code>sisa</code> (menerima sisa pembagian), atau <code>manual</code> (tidak dibagi otomatis). Opsional kolom ketiga: saldo awal.</li>
+            <li><b>[PENGELUARAN]</b>: <code>ikon Nama | dompet | prioritas | kelompok</code>. Prioritas: <code>wajib</code>, <code>penting</code>, <code>keinginan</code>. Kelompok (opsional): <code>kebutuhan</code>, <code>keinginan</code>, <code>tabungan</code>. Tulis <code>-</code> bila tanpa dompet bawaan.</li>
+            <li><b>[PEMASUKAN]</b>: <code>ikon Nama</code>, atau <code>ikon Nama | dompet</code> agar pemasukan itu langsung masuk satu dompet.</li>
+            <li>Dompet lama yang tidak disebut di [DOMPET] tetap ada beserta saldonya, tetapi tidak lagi dibagi otomatis.</li>
+          </ul>
+        </details>
+      </div>
       <div class="card">
         <div class="card-head">
           <h2>Kategori Pengeluaran</h2>
