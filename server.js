@@ -9,6 +9,7 @@ import { summarize, insights, shiftDate, normalizeTransaction, isValidDate, toIS
 import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryList, migrateTransaction } from "./lib/wallets.js";
 import { readRows, planImport } from "./lib/importer.js";
 import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
+import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, TARGET_KINDS } from "./lib/targets.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
@@ -45,9 +46,9 @@ export async function prepareStore(store) {
 }
 
 async function loadConfig(store) {
-  const [categories, wallets, settings] = await Promise.all(
-    ["categories", "wallets", "settings"].map((k) => store.getConfig(k)));
-  return { categories: categories ?? DEFAULT_CATEGORIES, wallets: wallets ?? DEFAULT_WALLETS, settings: settings ?? DEFAULT_SETTINGS };
+  const [categories, wallets, settings, targets] = await Promise.all(
+    ["categories", "wallets", "settings", "targets"].map((k) => store.getConfig(k)));
+  return { categories: categories ?? DEFAULT_CATEGORIES, wallets: wallets ?? DEFAULT_WALLETS, settings: settings ?? DEFAULT_SETTINGS, targets: targets ?? [] };
 }
 
 /** Dompet beserta saldo terkini; dompet "Belum dibagi" disertakan bila saldonya tidak nol. */
@@ -97,6 +98,7 @@ export function createApp(store, { password, secret } = {}) {
     res.json({
       priorities: PRIORITIES, groups: GROUPS, unassignedId: UNASSIGNED,
       categories: cfg.categories, ...w, settings: cfg.settings,
+      targets: cfg.targets, targetKinds: TARGET_KINDS,
       today: today(), authEnabled: Boolean(password),
     });
   });
@@ -127,6 +129,9 @@ export function createApp(store, { password, secret } = {}) {
     const cfg = await loadConfig(store);
     const id = req.params.id;
     if (!cfg.wallets.some((w) => w.id === id)) throw httpError(404, "Dompet tidak ditemukan.");
+    if (cfg.targets.some((t) => t.walletId === id)) {
+      throw httpError(409, "Dompet ini masih punya target. Pindahkan atau hapus targetnya dulu.");
+    }
     if ((await store.all()).some((t) => usesWallet(t, id))) {
       throw httpError(409, "Dompet ini sudah dipakai di transaksi. Pindahkan saldonya lalu ubah/hapus transaksinya dulu, atau cukup ganti namanya.");
     }
@@ -190,6 +195,49 @@ export function createApp(store, { password, secret } = {}) {
     res.status(204).end();
   });
 
+  // ---------- Target ----------
+  app.get("/api/targets", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const date = isValidDate(req.query.date) ? req.query.date : today();
+    const statuses = targetStatus(cfg.targets, await store.all(), cfg.wallets, date);
+    res.json({ date, targets: statuses, summary: summarizeTargets(statuses) });
+  });
+  app.post("/api/targets", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const t = normalizeTarget(req.body, cfg.wallets);
+    if (cfg.targets.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) throw httpError(409, "Nama target sudah dipakai.");
+    await store.setConfig("targets", [...cfg.targets, t]);
+    res.status(201).json(t);
+  });
+  app.put("/api/targets/:id", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const i = cfg.targets.findIndex((x) => x.id === req.params.id);
+    if (i < 0) throw httpError(404, "Target tidak ditemukan.");
+    const t = normalizeTarget(req.body, cfg.wallets, cfg.targets[i]);
+    if (cfg.targets.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase())) throw httpError(409, "Nama target sudah dipakai.");
+    cfg.targets[i] = t;
+    await store.setConfig("targets", cfg.targets);
+    res.json(t);
+  });
+  // Tandai / batalkan "lunas bulan ini" untuk tagihan bulanan yang nominalnya berubah-ubah.
+  app.post("/api/targets/:id/done", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const t = cfg.targets.find((x) => x.id === req.params.id);
+    if (!t || t.kind !== "bulanan") throw httpError(404, "Tagihan bulanan tidak ditemukan.");
+    const month = (isValidDate(req.body?.date) ? req.body.date : today()).slice(0, 7);
+    const set = new Set(t.manualDone ?? []);
+    if (req.body?.done === false) set.delete(month); else set.add(month);
+    t.manualDone = [...set].sort();
+    await store.setConfig("targets", cfg.targets);
+    res.json(t);
+  });
+  app.delete("/api/targets/:id", async (req, res) => {
+    const cfg = await loadConfig(store);
+    if (!cfg.targets.some((x) => x.id === req.params.id)) throw httpError(404, "Target tidak ditemukan.");
+    await store.setConfig("targets", cfg.targets.filter((x) => x.id !== req.params.id));
+    res.status(204).end();
+  });
+
   // ---------- Tempel Rencana ----------
   app.get("/api/plan", async (_req, res) => {
     res.json({ text: exportPlan(await loadConfig(store)) });
@@ -202,6 +250,7 @@ export function createApp(store, { password, secret } = {}) {
     await store.setConfig("wallets", result.wallets);
     await store.setConfig("categories", result.categories);
     await store.setConfig("settings", result.settings);
+    await store.setConfig("targets", result.targets);
     res.json({ preview: false, changes, warnings });
   });
 
@@ -245,12 +294,25 @@ export function createApp(store, { password, secret } = {}) {
     res.json({ walletId: from, available, enough: from ? available >= t.amount : true });
   });
 
+  // Simpan transaksi, lalu laporkan target yang baru tercapai karenanya.
+  const withAchieved = async (cfg, change) => {
+    const date = today();
+    const before = targetStatus(cfg.targets, await store.all(), cfg.wallets, date);
+    const rec = await change();
+    if (!rec) return null;
+    const after = targetStatus(cfg.targets, await store.all(), cfg.wallets, date);
+    return { ...rec, achieved: newlyAchieved(before, after) };
+  };
   app.post("/api/transactions", async (req, res) => {
-    res.status(201).json(await store.add(normalizeTransaction(req.body, await loadConfig(store))));
+    const cfg = await loadConfig(store);
+    const t = normalizeTransaction(req.body, cfg);
+    res.status(201).json(await withAchieved(cfg, () => store.add(t)));
   });
 
   app.put("/api/transactions/:id", async (req, res) => {
-    const rec = await store.update(req.params.id, normalizeTransaction(req.body, await loadConfig(store)));
+    const cfg = await loadConfig(store);
+    const t = normalizeTransaction(req.body, cfg);
+    const rec = await withAchieved(cfg, () => store.update(req.params.id, t));
     if (!rec) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
     res.json(rec);
   });
@@ -270,6 +332,7 @@ export function createApp(store, { password, secret } = {}) {
     res.json({
       ...current,
       walletBalances: walletsWithBalance(all, cfg.wallets),
+      targets: cfg.targets.length ? summarizeTargets(targetStatus(cfg.targets, all, cfg.wallets, date < today() ? date : today())) : null,
       previousTotals: previous.totals,
       prevDate: shiftDate(period, date, -1),
       nextDate: shiftDate(period, date, 1),

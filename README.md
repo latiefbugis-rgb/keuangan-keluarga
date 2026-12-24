@@ -13,6 +13,14 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 - Saat mencatat pengeluaran, **pilih dompetnya**; muncul peringatan bila saldonya tidak cukup
 - Simulasi pembagian: "kalau menerima Rp10 juta, masuk ke mana saja?"
 
+**🎯 Target per dompet** (tab Dompet)
+- **🔁 Tagihan bulanan** (SPP, BPJS, wifi, cicilan): ✅ *Lunas bulan ini* saat pembayaran bulan itu mencapai jumlahnya, atau ditandai lunas manual; kosong lagi bulan berikutnya. Bisa diberi masa berlaku (mis. Jan–Jun 2027)
+- **📏 Batas belanja bulanan** (belanja harian, bensin, jajan): 🟢 Aman → ⚠️ Hampir habis (80%) → 🔴 Terlewati
+- **🏁 Pelunasan** (utang, uang pangkal): semua pembayaran dijumlahkan, lengkap dengan perkiraan bulan lunas, sampai 🎉 LUNAS
+- **🏦 Tabungan tujuan** (Lebaran, kurban, pajak kendaraan): terisi dari saldo dompetnya, tenggat terdekat didahulukan; 🟢 Terkumpul → ✅ Terbayar, dengan peringatan "perlu ±Rp…/hari"
+- Saat mencatat pengeluaran, pilih **Untuk target**: dompet, kategori, jumlah tagihan, dan catatan terisi otomatis. Begitu target tercapai muncul pemberitahuan 🎉
+- Ringkasan menampilkan kartu target bulan ini dan daftar yang perlu perhatian; konsultan ikut membaca status target
+
 **Tempel Rencana** (menu ⚙️)
 - Tempel satu blok teks untuk membuat/mengubah dompet, aturan pembagian, kategori, dan prioritas sekaligus, misalnya hasil diskusi dengan konsultan. Ada pratinjau sebelum diterapkan; tidak ada yang dihapus, saldo tetap aman
 - "Isi dengan rencana saat ini" menampilkan pengaturan sekarang dalam format yang sama, untuk diubah atau didiskusikan
@@ -31,6 +39,13 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 [PEMASUKAN]
 💼 Gaji
 🏪 Usaha istri | Tabungan
+
+[TARGET]
+# nama | dompet | jenis (bulanan/batas/lunas/tabungan) | jumlah | waktu (opsional) | sudah dibayar (pelunasan)
+🎓 SPP Kakak | Sekolah Anak | bulanan | Rp1.000.000 | Jan–Jun 2027
+🛒 Belanja harian | Kebutuhan | batas | Rp1.500.000
+🤝 Utang ke saudara | Kebutuhan | lunas | Rp10.000.000 | | sudah Rp2.000.000
+🌙 Lebaran | Tabungan | tabungan | Rp3.000.000 | sebelum Feb 2027
 ```
 
 **Kategori & impor**
@@ -118,6 +133,7 @@ vercel.json          Pengaturan Vercel
 lib/categories.js    Kategori & dompet bawaan, prioritas, patokan 50/30/20
 lib/wallets.js       Pembagian pemasukan, saldo dompet, validasi dompet/kategori
 lib/importer.js      Baca CSV (Money Lover/spreadsheet) dan rencanakan impor
+lib/targets.js       Target: jenis, status (lunas/aman/terkumpul…), tulisan waktu
 lib/plan.js          Tempel Rencana: baca, terapkan, dan ekspor rencana
 lib/finance.js       Perhitungan periode, ringkasan, alokasi, wawasan, validasi
 lib/advisor.js       Konsultan: Claude (streaming) + saran offline
@@ -144,6 +160,9 @@ Uji PostgreSQL: `TEST_DATABASE_URL=postgresql://... npm test`.
 | POST | `/api/allocate` | Usulan pembagian `{amount, category}` |
 | POST/PUT/DELETE | `/api/categories[/:id]` | Kelola kategori |
 | POST | `/api/categories/bulk` | Buat kategori dari daftar teks |
+| GET | `/api/targets[?date=]` | Status semua target + ringkasan |
+| POST/PUT/DELETE | `/api/targets[/:id]` | Kelola target |
+| POST | `/api/targets/:id/done` | Tandai tagihan bulan ini lunas (`{done:false}` untuk membatalkan) |
 | GET/POST | `/api/plan[?commit=1]` | Rencana saat ini / pratinjau & terapkan rencana `{text}` |
 | POST | `/api/import[?commit=1]` | Pratinjau / simpan impor CSV (body: teks CSV) |
 | PUT/DELETE | `/api/transactions/:id` | Ubah / hapus |

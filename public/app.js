@@ -99,6 +99,7 @@ async function loadSummary() {
   $("#period-label").textContent = s.label;
   renderKpis(s);
   renderWalletStrip($("#dash-wallets"), s.walletBalances);
+  renderDashTargets(s.targets);
   renderTrend(s);
   renderBarList($("#income-sources"), s.incomeBySource.map(withIcon), (x) => `${x.percent}% dari pemasukan`, "Belum ada pemasukan.");
   renderBarList($("#expense-categories"), s.expenseByCategory.map(withIcon), (x) => `${x.ofIncome}% dari pemasukan`, "Belum ada pengeluaran.");
@@ -155,8 +156,9 @@ const touchesWallet = (t, w) =>
 function txTitle(t) {
   if (t.type === "transfer") return { icon: "⇄", name: "Pindah dana", sub: `${walletIcon(t.fromWalletId)} ${walletLabel(t.fromWalletId)} → ${walletIcon(t.toWalletId)} ${walletLabel(t.toWalletId)}` };
   const c = catOf(t.category);
+  const tg = t.targetId && state.meta.targets.find((x) => x.id === t.targetId);
   const sub = t.type === "expense"
-    ? `${walletIcon(t.walletId)} ${walletLabel(t.walletId)}`
+    ? `${walletIcon(t.walletId)} ${walletLabel(t.walletId)}${tg ? ` · 🎯 ${tg.name}` : ""}`
     : (t.splits?.length ? t.splits.map((s) => `${walletIcon(s.walletId)} ${rpShort(s.amount)}`).join(" · ") : "📥 Belum dibagi");
   return { icon: c?.icon ?? "🏷️", name: c?.name ?? "Kategori terhapus", sub };
 }
@@ -305,6 +307,7 @@ function openTx(t = null, preset = {}) {
   $("#tx-delete").hidden = !t;
   txForm.priority.innerHTML = opts(state.meta.priorities, null, (p) => p.label);
   txForm.walletId.innerHTML = walletOpts();
+  fillTargetSelect(t?.targetId ?? preset.targetId ?? "", (t?.date ?? state.meta.today));
   txForm.fromWalletId.innerHTML = walletOpts();
   txForm.toWalletId.innerHTML = walletOpts(null, { withBalance: true });
   const d = t ?? { type: preset.type ?? "expense", date: state.meta.today, ...preset };
@@ -318,6 +321,7 @@ function openTx(t = null, preset = {}) {
   if (d.type === "expense") {
     if (d.priority) txForm.priority.value = d.priority;
     if (d.walletId) txForm.walletId.value = d.walletId;
+    if (d.targetId) txForm.targetId.value = d.targetId;
   }
   if (d.type === "transfer") {
     txForm.fromWalletId.value = d.fromWalletId ?? state.meta.wallets[0]?.id;
@@ -337,17 +341,19 @@ txForm.addEventListener("submit", async (e) => {
     note: txForm.note.value, member: txForm.member.value,
   };
   if (tx.type === "income") Object.assign(body, { category: txForm.category.value, splits: readSplits() });
-  if (tx.type === "expense") Object.assign(body, { category: txForm.category.value, priority: txForm.priority.value, walletId: txForm.walletId.value });
+  if (tx.type === "expense") Object.assign(body, { category: txForm.category.value, priority: txForm.priority.value, walletId: txForm.walletId.value, targetId: txForm.targetId.value || null });
   if (tx.type === "transfer") Object.assign(body, { fromWalletId: txForm.fromWalletId.value, toWalletId: txForm.toWalletId.value });
   try {
     if (tx.type !== "income") {
       const chk = await api("/api/transactions/check", { method: "POST", body: JSON.stringify({ ...body, id: tx.editing?.id }) });
       if (!chk.enough && !confirm(`Saldo ${walletLabel(chk.walletId)} hanya ${rp(chk.available)}. Tetap simpan? Saldo dompet akan minus.`)) return;
     }
-    if (tx.editing) await api(`/api/transactions/${tx.editing.id}`, { method: "PUT", body: JSON.stringify(body) });
-    else await api("/api/transactions", { method: "POST", body: JSON.stringify(body) });
+    const saved = tx.editing
+      ? await api(`/api/transactions/${tx.editing.id}`, { method: "PUT", body: JSON.stringify(body) })
+      : await api("/api/transactions", { method: "POST", body: JSON.stringify(body) });
     txDlg.close();
-    toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
+    if (saved.achieved?.length) celebrate(saved.achieved);
+    else toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
     if (!tx.editing && body.date.slice(0, 7) !== state.txMonth) state.txMonth = body.date.slice(0, 7);
     await refreshAll();
   } catch (err) {
@@ -385,12 +391,14 @@ function renderWallets() {
         <button data-move-from="${w.id}">⇄ Pindahkan</button>
         <button data-edit-wallet="${w.id}">Ubah</button>
       </div>
+      <div class="wallet-targets" data-wallet-targets="${w.id}"></div>
     </div>`).join("") || `<div class="card empty-state">Belum ada dompet.</div>`;
+  loadTargets();
 
-  const pct = m.wallets.filter((w) => w.allocation.mode === "percent").reduce((s, w) => s + w.allocation.value, 0);
+  const pct = Math.round(m.wallets.filter((w) => w.allocation.mode === "percent").reduce((s, w) => s + w.allocation.value, 0) * 100) / 100;
   const fixed = m.wallets.filter((w) => w.allocation.mode === "fixed").reduce((s, w) => s + w.allocation.value, 0);
   $("#rules-summary").innerHTML = `<ul class="plain">${m.wallets.map((w) => `<li><span>${esc(w.icon)} ${esc(w.name)}</span><span>${ruleText(w)}</span></li>`).join("")}</ul>
-    <p class="hint ${pct > 100 ? "warn" : ""}">Total persentase: <b>${pct}%</b>${fixed ? ` · nominal tetap: <b>${rp(fixed)}</b>` : ""}${pct > 100 ? " — lebih dari 100%, dompet terakhir bisa tidak kebagian." : pct < 100 ? ` — sisa ${100 - pct}% masuk ke dompet sisa di bawah.` : ""}</p>`;
+    <p class="hint ${pct > 100 ? "warn" : ""}">Total persentase: <b>${pct}%</b>${fixed ? ` · nominal tetap: <b>${rp(fixed)}</b>` : ""}${pct > 100 ? " — lebih dari 100%, dompet terakhir bisa tidak kebagian." : pct < 100 ? ` — sisa ${Math.round((100 - pct) * 100) / 100}% masuk ke dompet sisa di bawah.` : ""}</p>`;
   $("#remainder-wallet").innerHTML = `<option value="">📥 Belum dibagi</option>` + opts(m.wallets, m.settings.remainderWalletId);
   $("#sim-category").innerHTML = opts(cats("income"), $("#sim-category").value || cats("income")[0]?.id);
   runSim();
@@ -495,6 +503,191 @@ $("#wallet-delete").addEventListener("click", async () => {
     toast("Dompet dihapus");
     await refreshAll();
   } catch (err) { $("#wallet-error").textContent = err.message; }
+});
+
+// ---------------- Target ----------------
+const STATE_BADGE = {
+  lunas: ["✅", "Lunas", "good"], belum: ["⏳", "Belum lunas", "todo"],
+  aman: ["🟢", "Aman", "good"], hampir: ["⚠️", "Hampir habis", "warn"], lewat: ["🔴", "Terlewati", "bad"],
+  berjalan: ["⏳", "Berjalan", "todo"], terbayar: ["✅", "Terbayar", "good"], terkumpul: ["🟢", "Terkumpul", "good"],
+  kurang: ["⏳", "Mengumpulkan", "todo"], terlambat: ["🔴", "Terlambat", "bad"], nonaktif: ["💤", "Tidak aktif", "muted"],
+};
+const badge = (st) => { const [i, l, c] = STATE_BADGE[st] ?? ["", st, ""]; return `<span class="badge ${c}">${i} ${l}</span>`; };
+const activeIn = (t, ym) => (t.kind !== "bulanan" && t.kind !== "batas") || ((!t.startMonth || ym >= t.startMonth) && (!t.endMonth || ym <= t.endMonth));
+
+function fillTargetSelect(selected, date) {
+  const ym = (date || state.meta.today).slice(0, 7);
+  const list = state.meta.targets.filter((t) => activeIn(t, ym) || t.id === selected);
+  const groups = state.meta.wallets.map((w) => {
+    const ts = list.filter((t) => t.walletId === w.id);
+    return ts.length ? `<optgroup label="${esc(w.icon)} ${esc(w.name)}">${ts.map((t) => `<option value="${t.id}">${esc(t.icon)} ${esc(t.name)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
+  txForm.targetId.innerHTML = `<option value="">— tidak ada —</option>` + groups;
+  txForm.targetId.value = selected || "";
+  txForm.targetId.closest("label").hidden = !list.length;
+}
+txForm.targetId.addEventListener("change", () => {
+  const t = state.meta.targets.find((x) => x.id === txForm.targetId.value);
+  if (!t) return;
+  txForm.walletId.value = t.walletId;
+  const cur = catOf(txForm.category.value);
+  if (cur?.walletId !== t.walletId) {
+    const match = cats("expense").find((c) => c.walletId === t.walletId);
+    if (match) { txForm.category.value = match.id; txForm.priority.value = match.priority; }
+  }
+  if (!digits(txForm.amount.value) && t.kind === "bulanan") txForm.amount.value = fmtInput(t.amount);
+  if (!txForm.note.value) txForm.note.value = t.name;
+  updateHints();
+});
+txForm.walletId.addEventListener("change", () => {
+  const t = state.meta.targets.find((x) => x.id === txForm.targetId.value);
+  if (t && t.walletId !== txForm.walletId.value) txForm.targetId.value = "";
+});
+txForm.date.addEventListener("change", () => fillTargetSelect(txForm.targetId.value, txForm.date.value));
+
+function celebrate(list) {
+  const msg = list.map((a) => `${a.icon} ${a.name} ${a.kind === "bulanan" ? "lunas bulan ini" : a.state === "terkumpul" ? "sudah terkumpul" : a.state === "terbayar" ? "sudah dibayar" : "LUNAS"}`).join(" · ");
+  const t = $("#toast");
+  t.classList.add("celebrate");
+  toast(`🎉 Target tercapai! ${msg}`);
+  setTimeout(() => t.classList.remove("celebrate"), 4000);
+}
+
+const targetRow = (t) => `
+  <div class="target-row state-${t.state}" data-edit-target="${t.id}" role="button" tabindex="0">
+    <span class="tx-icon">${esc(t.icon)}</span>
+    <span class="tx-main">
+      <span class="target-line"><b>${esc(t.name)}</b>${badge(t.state)}</span>
+      ${t.state !== "nonaktif" ? `<span class="bar ${t.state}"><i style="width:${Math.min(100, t.percent)}%"></i></span>` : ""}
+      <small>${t.kind === "batas" ? "Terpakai" : t.kind === "bulanan" ? "Dibayar" : "Tercapai"} ${rp(t.progress)} / ${rp(t.amount)} · ${esc(t.detail)}</small>
+    </span>
+    ${t.kind === "bulanan" && t.state !== "nonaktif" && (!t.achieved || t.manual) ? `<button class="row-action" data-mark-done="${t.id}" data-done="${t.manual ? "0" : "1"}">${t.manual ? "Batal" : "✓ Lunas"}</button>` : ""}
+  </div>`;
+
+let targetFilter = "all";
+$$("#target-filter button").forEach((b) => b.addEventListener("click", () => {
+  targetFilter = b.dataset.f;
+  $$("#target-filter button").forEach((x) => x.classList.toggle("active", x === b));
+  renderTargetLists();
+}));
+
+async function loadTargets() {
+  state.targetData = await api("/api/targets");
+  renderTargetLists();
+}
+function renderTargetLists() {
+  const d = state.targetData;
+  if (!d) return;
+  const sm = d.summary;
+  $("#target-filter").hidden = !d.targets.length;
+  $("#targets-summary").innerHTML = d.targets.length ? `
+    <div class="target-stats">
+      <div><b>${sm.bills.done}/${sm.bills.total}</b><span>tagihan bulan ini lunas</span></div>
+      <div class="${sm.limits.over ? "bad" : ""}"><b>${sm.limits.total - sm.limits.over}/${sm.limits.total}</b><span>batas belanja aman</span></div>
+      <div><b>${sm.savings.done}/${sm.savings.total}</b><span>tabungan tujuan tercapai</span></div>
+      ${sm.payoffs.map((p) => `<div><b>${Math.floor(p.percent)}%</b><span>${esc(p.icon)} ${esc(p.name)}</span></div>`).join("")}
+    </div>` : `<p class="muted">Belum ada target. Tambahkan dengan tombol <b>+ Target</b>, atau lewat ⚙️ Tempel Rencana bagian [TARGET].</p>`;
+  const order = { bulanan: 0, batas: 1, lunas: 2, tabungan: 3 };
+  for (const w of state.meta.wallets) {
+    const el = $(`[data-wallet-targets="${w.id}"]`);
+    if (!el) continue;
+    const all = d.targets.filter((t) => t.walletId === w.id);
+    if (!all.length) { el.innerHTML = ""; continue; }
+    const shown = all.filter((t) => targetFilter === "all" || (targetFilter === "done" ? t.achieved : !t.achieved && t.state !== "nonaktif"))
+      .sort((a, b) => (a.state === "nonaktif") - (b.state === "nonaktif") || a.achieved - b.achieved || order[a.kind] - order[b.kind]);
+    const done = all.filter((t) => t.achieved).length, active = all.filter((t) => t.state !== "nonaktif").length;
+    const warn = all.some((t) => ["lewat", "terlambat"].includes(t.state));
+    const wasOpen = el.querySelector("details")?.open;
+    el.innerHTML = `<details ${wasOpen || targetFilter !== "all" ? "open" : ""}>
+      <summary>🎯 ${active} target · ${done} ✅${warn ? " · 🔴 perlu perhatian" : ""}</summary>
+      ${shown.map(targetRow).join("") || `<p class="muted small">Tidak ada target pada filter ini.</p>`}
+    </details>`;
+  }
+}
+document.addEventListener("click", async (e) => {
+  const mark = e.target.closest("[data-mark-done]");
+  if (mark) {
+    e.preventDefault(); e.stopPropagation();
+    await api(`/api/targets/${mark.dataset.markDone}/done`, { method: "POST", body: JSON.stringify({ done: mark.dataset.done === "1" }) });
+    toast(mark.dataset.done === "1" ? "✅ Ditandai lunas bulan ini" : "Tanda lunas dibatalkan");
+    await loadTargets();
+    return;
+  }
+  const ed = e.target.closest("[data-edit-target]");
+  if (ed) openTarget(state.meta.targets.find((t) => t.id === ed.dataset.editTarget));
+});
+
+function renderDashTargets(sm) {
+  $("#dash-targets-card").hidden = !sm;
+  if (!sm) return;
+  $("#dash-targets").innerHTML = `
+    <div class="target-stats">
+      <div><b>${sm.bills.done}/${sm.bills.total}</b><span>tagihan lunas</span></div>
+      <div class="${sm.limits.over ? "bad" : ""}"><b>${sm.limits.over}</b><span>batas terlewati</span></div>
+      <div><b>${sm.savings.done}/${sm.savings.total}</b><span>tabungan tercapai</span></div>
+    </div>
+    ${sm.payoffs.map((p) => `<div class="payoff"><span class="target-line"><b>${esc(p.icon)} ${esc(p.name)}</b>${badge(p.state)}</span><span class="bar ${p.state}"><i style="width:${Math.min(100, p.percent)}%"></i></span><small class="muted">${rp(p.progress)} / ${rp(p.amount)} · ${esc(p.detail)}</small></div>`).join("")}
+    ${sm.attention.length ? `<h3>Perlu perhatian</h3><ul class="plain attention">${sm.attention.map((a) => `<li><span>${esc(a.icon)} ${esc(a.name)}<small class="muted"> · ${esc(a.detail)}</small></span><span>${badge(a.state)}</span></li>`).join("")}</ul>` : `<p class="hint">✅ Semua target bulan ini aman.</p>`}`;
+}
+
+const tgDlg = $("#target-dialog"), tgForm = $("#target-form");
+let editingTarget = null;
+function syncTargetKind() {
+  const k = tgForm.kind.value;
+  $$(".when-month", tgForm).forEach((el) => (el.hidden = !(k === "bulanan" || k === "batas")));
+  $(".when-date", tgForm).hidden = !(k === "lunas" || k === "tabungan");
+  $(".when-paid", tgForm).hidden = k !== "lunas";
+  $(".amount-label", tgForm).textContent = { bulanan: "Tagihan per bulan (Rp)", batas: "Batas per bulan (Rp)", lunas: "Total yang dilunasi (Rp)", tabungan: "Dana yang dikumpulkan (Rp)" }[k];
+  $("#target-kind-hint").textContent = {
+    bulanan: "✅ muncul saat pembayaran bulan ini mencapai jumlahnya (atau ditandai lunas), lalu kosong lagi bulan berikutnya.",
+    batas: "Pemakaian bulan ini dibandingkan batasnya: 🟢 aman, ⚠️ di atas 80%, 🔴 terlewati.",
+    lunas: "Semua pembayaran yang dicatat untuk target ini dijumlahkan sampai 🎉 LUNAS.",
+    tabungan: "Terisi dari saldo dompetnya (tenggat terdekat didahulukan): 🟢 terkumpul, lalu ✅ terbayar setelah dibayar.",
+  }[k];
+}
+tgForm.kind.addEventListener("change", syncTargetKind);
+["amount", "paidBefore"].forEach((n) => tgForm[n].addEventListener("input", (e) => (e.target.value = fmtInput(digits(e.target.value)))));
+function openTarget(t = null, walletId = null) {
+  editingTarget = t;
+  tgForm.reset();
+  $("#target-error").textContent = "";
+  $("#target-title").textContent = t ? "Ubah Target" : "Target Baru";
+  $("#target-delete").hidden = !t;
+  tgForm.kind.innerHTML = state.meta.targetKinds.map((k) => `<option value="${k.id}">${k.icon} ${k.label}</option>`).join("");
+  tgForm.walletId.innerHTML = opts(state.meta.wallets, t?.walletId ?? walletId ?? state.meta.wallets[0]?.id);
+  tgForm.name.value = t?.name ?? "";
+  tgForm.kind.value = t?.kind ?? "bulanan";
+  tgForm.amount.value = fmtInput(t?.amount);
+  tgForm.startMonth.value = t?.startMonth ?? "";
+  tgForm.endMonth.value = t?.endMonth ?? "";
+  tgForm.deadline.value = t?.deadline ?? "";
+  tgForm.paidBefore.value = fmtInput(t?.paidBefore);
+  iconField($("[data-icon-field]", tgForm), t?.icon ?? "🎯");
+  syncTargetKind();
+  tgDlg.showModal();
+}
+$("#btn-new-target").addEventListener("click", () => openTarget());
+tgForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    name: tgForm.name.value, icon: tgForm.icon.value, kind: tgForm.kind.value, walletId: tgForm.walletId.value,
+    amount: digits(tgForm.amount.value), startMonth: tgForm.startMonth.value || null, endMonth: tgForm.endMonth.value || null,
+    deadline: tgForm.deadline.value || null, paidBefore: digits(tgForm.paidBefore.value),
+  };
+  try {
+    if (editingTarget) await api(`/api/targets/${editingTarget.id}`, { method: "PUT", body: JSON.stringify(body) });
+    else await api("/api/targets", { method: "POST", body: JSON.stringify(body) });
+    tgDlg.close();
+    toast("Target disimpan");
+    await refreshAll();
+  } catch (err) { $("#target-error").textContent = err.message; }
+});
+$("#target-delete").addEventListener("click", async () => {
+  if (!editingTarget || !confirm(`Hapus target "${editingTarget.name}"? Transaksi yang sudah dicatat tidak ikut terhapus.`)) return;
+  await api(`/api/targets/${editingTarget.id}`, { method: "DELETE" });
+  tgDlg.close();
+  toast("Target dihapus");
+  await refreshAll();
 });
 
 // ---------------- Pengaturan: kategori ----------------

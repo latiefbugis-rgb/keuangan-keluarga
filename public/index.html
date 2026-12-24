@@ -57,6 +57,14 @@
         <div id="dash-wallets" class="wallet-strip"></div>
       </div>
 
+      <div class="card" id="dash-targets-card" hidden>
+        <div class="card-head">
+          <h2>🎯 Target Bulan Ini</h2>
+          <button class="link" data-tab-link="wallets">Lihat semua →</button>
+        </div>
+        <div id="dash-targets"></div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h2>Pemasukan vs Pengeluaran</h2>
@@ -135,6 +143,18 @@
         </div>
       </div>
       <div id="unassigned-box"></div>
+      <div class="card" id="targets-card">
+        <div class="card-head">
+          <h2>🎯 Target</h2>
+          <button id="btn-new-target">+ Target</button>
+        </div>
+        <div id="targets-summary"></div>
+        <div class="segmented small-seg" id="target-filter">
+          <button data-f="all" class="active">Semua</button>
+          <button data-f="todo">Belum tercapai</button>
+          <button data-f="done">Tercapai ✅</button>
+        </div>
+      </div>
       <div id="wallet-list" class="wallet-grid"></div>
 
       <div class="card">
@@ -270,6 +290,7 @@
         <label class="only-income only-expense">Kategori<select name="category"></select></label>
         <label class="only-expense">Prioritas<select name="priority"></select></label>
         <label class="only-expense">Diambil dari dompet<select name="walletId"></select></label>
+        <label class="only-expense">Untuk target<select name="targetId"></select></label>
         <label class="only-transfer">Dari dompet<select name="fromWalletId"></select></label>
         <label class="only-transfer">Ke dompet<select name="toWalletId"></select></label>
         <label>Anggota keluarga<input name="member" list="members" placeholder="cth. Ayah, Ibu"></label>
@@ -345,6 +366,34 @@
         <button type="submit" class="primary">Simpan</button>
         <button type="button" data-close>Batal</button>
         <button type="button" class="danger" id="cat-delete" hidden>Hapus</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ DIALOG TARGET ============ -->
+  <dialog id="target-dialog" class="sheet">
+    <form id="target-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="target-title">Target Baru</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <div class="form-grid">
+        <label class="wide">Nama target<input name="name" required maxlength="60" placeholder="cth. SPP Fira, Lebaran, Pinjaman"></label>
+        <label>Jenis<select name="kind"></select></label>
+        <label>Dompet<select name="walletId"></select></label>
+        <label><span class="amount-label">Jumlah (Rp)</span><input name="amount" inputmode="numeric" required placeholder="cth. 1.203.500"></label>
+        <label class="when-month">Mulai bulan<input name="startMonth" type="month"></label>
+        <label class="when-month">Sampai bulan<input name="endMonth" type="month"></label>
+        <label class="when-date">Tenggat<input name="deadline" type="date"></label>
+        <label class="when-paid">Sudah dibayar sebelumnya (Rp)<input name="paidBefore" inputmode="numeric" placeholder="0"></label>
+        <div class="wide icon-field" data-icon-field></div>
+      </div>
+      <p class="hint" id="target-kind-hint"></p>
+      <p class="error" id="target-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary">Simpan</button>
+        <button type="button" data-close>Batal</button>
+        <button type="button" class="danger" id="target-delete" hidden>Hapus</button>
       </div>
     </form>
   </dialog>
