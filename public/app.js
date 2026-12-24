@@ -163,9 +163,9 @@ const touchesWallet = (t, w) =>
 function txTitle(t) {
   if (t.type === "transfer") return { icon: "⇄", name: "Pindah dana", sub: `${walletIcon(t.fromWalletId)} ${walletLabel(t.fromWalletId)} → ${walletIcon(t.toWalletId)} ${walletLabel(t.toWalletId)}` };
   const c = catOf(t.category);
-  const tg = t.targetId && state.meta.targets.find((x) => x.id === t.targetId);
+  const tg = targetsOfTx(t);
   const sub = t.type === "expense"
-    ? `${walletIcon(t.walletId)} ${walletLabel(t.walletId)}${tg ? ` · 🎯 ${tg.name}` : ""}`
+    ? `${walletIcon(t.walletId)} ${walletLabel(t.walletId)}${tg.length ? ` · 🎯 ${tg.map((x) => x.name).join(", ")}` : ""}`
     : (t.splits?.length ? t.splits.map((s) => `${walletIcon(s.walletId)} ${rpShort(s.amount)}`).join(" · ") : "📥 Belum dibagi");
   return { icon: c?.icon ?? "🏷️", name: c?.name ?? "Kategori terhapus", sub };
 }
@@ -518,9 +518,24 @@ const STATE_BADGE = {
   aman: ["🟢", "Aman", "good"], hampir: ["⚠️", "Hampir habis", "warn"], lewat: ["🔴", "Terlewati", "bad"],
   berjalan: ["⏳", "Berjalan", "todo"], terbayar: ["✅", "Terbayar", "good"], terkumpul: ["🟢", "Terkumpul", "good"],
   kurang: ["⏳", "Mengumpulkan", "todo"], terlambat: ["🔴", "Terlambat", "bad"], nonaktif: ["💤", "Tidak aktif", "muted"],
+  kosong: ["⚪", "Belum dipakai", "muted"],
 };
+const KIND_CHIP = { bulanan: "🔁 Tagihan", batas: "📏 Batas", lunas: "🏁 Pelunasan", tabungan: "🏦 Tabungan" };
 const badge = (st) => { const [i, l, c] = STATE_BADGE[st] ?? ["", st, ""]; return `<span class="badge ${c}">${i} ${l}</span>`; };
 const activeIn = (t, ym) => (t.kind !== "bulanan" && t.kind !== "batas") || ((!t.startMonth || ym >= t.startMonth) && (!t.endMonth || ym <= t.endMonth));
+// Sama dengan aturan server: target dipilih langsung, atau target bulanan/batas yang ditautkan ke kategorinya.
+function targetsOfTx(t) {
+  if (t.type !== "expense") return [];
+  if (t.targetId) return state.meta.targets.filter((x) => x.id === t.targetId);
+  const ym = t.date.slice(0, 7);
+  return state.meta.targets.filter((x) => (x.kind === "bulanan" || x.kind === "batas") && x.categories?.includes(t.category) && activeIn(x, ym));
+}
+function updateAutoTargetHint() {
+  const el = $("#target-auto-hint");
+  const linked = txForm.targetId.value ? [] : targetsOfTx({ type: "expense", category: txForm.category.value, date: txForm.date.value || state.meta.today });
+  el.hidden = !linked.length;
+  el.textContent = linked.length ? `Otomatis dihitung ke 🎯 ${linked.map((x) => x.name).join(", ")} (dari kategori)` : "";
+}
 
 function fillTargetSelect(selected, date) {
   const ym = (date || state.meta.today).slice(0, 7);
@@ -532,7 +547,9 @@ function fillTargetSelect(selected, date) {
   txForm.targetId.innerHTML = `<option value="">— tidak ada —</option>` + groups;
   txForm.targetId.value = selected || "";
   txForm.targetId.closest("label").hidden = !list.length;
+  updateAutoTargetHint();
 }
+txForm.category.addEventListener("change", updateAutoTargetHint);
 txForm.targetId.addEventListener("change", () => {
   const t = state.meta.targets.find((x) => x.id === txForm.targetId.value);
   if (!t) return;
@@ -545,7 +562,9 @@ txForm.targetId.addEventListener("change", () => {
   if (!digits(txForm.amount.value) && t.kind === "bulanan") txForm.amount.value = fmtInput(t.amount);
   if (!txForm.note.value) txForm.note.value = t.name;
   updateHints();
+  updateAutoTargetHint();
 });
+txForm.targetId.addEventListener("change", () => { if (!txForm.targetId.value) updateAutoTargetHint(); });
 txForm.walletId.addEventListener("change", () => {
   const t = state.meta.targets.find((x) => x.id === txForm.targetId.value);
   if (t && t.walletId !== txForm.walletId.value) txForm.targetId.value = "";
@@ -565,6 +584,7 @@ const targetRow = (t) => `
     <span class="tx-icon">${esc(t.icon)}</span>
     <span class="tx-main">
       <span class="target-line"><b>${esc(t.name)}</b>${badge(t.state)}</span>
+      <span class="target-kind">${KIND_CHIP[t.kind]}${t.categories?.length ? ` · 🔗 ${esc(t.categories.map((id) => catOf(id)?.name).filter(Boolean).join(", "))}` : ""}</span>
       ${t.state !== "nonaktif" ? `<span class="bar ${t.state}"><i style="width:${Math.min(100, t.percent)}%"></i></span>` : ""}
       <small>${t.kind === "batas" ? "Terpakai" : t.kind === "bulanan" ? "Dibayar" : "Tercapai"} ${rp(t.progress)} / ${rp(t.amount)} · ${esc(t.detail)}</small>
     </span>
@@ -605,9 +625,13 @@ function renderTargetLists() {
     const done = all.filter((t) => t.achieved).length, active = all.filter((t) => t.state !== "nonaktif").length;
     const warn = all.some((t) => ["lewat", "terlambat"].includes(t.state));
     const wasOpen = el.querySelector("details")?.open;
+    const groups = state.meta.targetKinds.map((k) => {
+      const rows = shown.filter((t) => t.kind === k.id);
+      return rows.length ? `<h4 class="target-group">${k.icon} ${k.label}</h4>${rows.map(targetRow).join("")}` : "";
+    }).join("");
     el.innerHTML = `<details ${wasOpen || targetFilter !== "all" ? "open" : ""}>
       <summary>🎯 ${active} target · ${done} ✅${warn ? " · 🔴 perlu perhatian" : ""}</summary>
-      ${shown.map(targetRow).join("") || `<p class="muted small">Tidak ada target pada filter ini.</p>`}
+      ${groups || `<p class="muted small">Tidak ada target pada filter ini.</p>`}
     </details>`;
   }
 }
@@ -644,6 +668,9 @@ function syncTargetKind() {
   $$(".when-month", tgForm).forEach((el) => (el.hidden = !(k === "bulanan" || k === "batas")));
   $(".when-date", tgForm).hidden = !(k === "lunas" || k === "tabungan");
   $(".when-paid", tgForm).hidden = k !== "lunas";
+  $(".when-cats", tgForm).hidden = !(k === "bulanan" || k === "batas");
+  const w = state.meta.wallets.find((x) => x.id === tgForm.walletId.value);
+  $("#target-move-text").textContent = `Pindahkan juga pengeluaran di kategori yang dicentang ke dompet ${w ? `${w.icon} ${w.name}` : "target"}, dan jadikan dompet bawaan kategori itu (saldo dompet ikut menyesuaikan)`;
   $(".amount-label", tgForm).textContent = { bulanan: "Tagihan per bulan (Rp)", batas: "Batas per bulan (Rp)", lunas: "Total yang dilunasi (Rp)", tabungan: "Dana yang dikumpulkan (Rp)" }[k];
   $("#target-kind-hint").textContent = {
     bulanan: "✅ muncul saat pembayaran bulan ini mencapai jumlahnya (atau ditandai lunas), lalu kosong lagi bulan berikutnya.",
@@ -653,6 +680,7 @@ function syncTargetKind() {
   }[k];
 }
 tgForm.kind.addEventListener("change", syncTargetKind);
+tgForm.walletId.addEventListener("change", syncTargetKind);
 ["amount", "paidBefore"].forEach((n) => tgForm[n].addEventListener("input", (e) => (e.target.value = fmtInput(digits(e.target.value)))));
 function openTarget(t = null, walletId = null) {
   editingTarget = t;
@@ -670,6 +698,11 @@ function openTarget(t = null, walletId = null) {
   tgForm.deadline.value = t?.deadline ?? "";
   tgForm.paidBefore.value = fmtInput(t?.paidBefore);
   iconField($("[data-icon-field]", tgForm), t?.icon ?? "🎯");
+  const linkedElsewhere = (id) => state.meta.targets.filter((x) => x.id !== t?.id && x.categories?.includes(id)).map((x) => x.name);
+  $("#target-cats").innerHTML = cats("expense").map((c) => {
+    const other = linkedElsewhere(c.id);
+    return `<label class="check"><input type="checkbox" value="${c.id}" ${t?.categories?.includes(c.id) ? "checked" : ""}> ${esc(c.icon)} ${esc(c.name)}${other.length ? ` <small class="muted">(juga di ${esc(other.join(", "))})</small>` : ""}</label>`;
+  }).join("");
   syncTargetKind();
   tgDlg.showModal();
 }
@@ -680,12 +713,14 @@ tgForm.addEventListener("submit", async (e) => {
     name: tgForm.name.value, icon: tgForm.icon.value, kind: tgForm.kind.value, walletId: tgForm.walletId.value,
     amount: digits(tgForm.amount.value), startMonth: tgForm.startMonth.value || null, endMonth: tgForm.endMonth.value || null,
     deadline: tgForm.deadline.value || null, paidBefore: digits(tgForm.paidBefore.value),
+    categories: $$("#target-cats input:checked").map((x) => x.value), moveWallet: tgForm.moveWallet.checked,
   };
   try {
-    if (editingTarget) await api(`/api/targets/${editingTarget.id}`, { method: "PUT", body: JSON.stringify(body) });
-    else await api("/api/targets", { method: "POST", body: JSON.stringify(body) });
+    const saved = editingTarget
+      ? await api(`/api/targets/${editingTarget.id}`, { method: "PUT", body: JSON.stringify(body) })
+      : await api("/api/targets", { method: "POST", body: JSON.stringify(body) });
     tgDlg.close();
-    toast("Target disimpan");
+    toast(saved.moved ? `Target disimpan · ${saved.moved} pengeluaran dipindah ke dompetnya` : "Target disimpan");
     await refreshAll();
   } catch (err) { $("#target-error").textContent = err.message; }
 });

@@ -290,7 +290,7 @@
         <label class="only-income only-expense">Kategori<select name="category"></select></label>
         <label class="only-expense">Prioritas<select name="priority"></select></label>
         <label class="only-expense">Diambil dari dompet<select name="walletId"></select></label>
-        <label class="only-expense">Untuk target<select name="targetId"></select></label>
+        <label class="only-expense">Untuk target<select name="targetId"></select><small class="hint" id="target-auto-hint" hidden></small></label>
         <label class="only-transfer">Dari dompet<select name="fromWalletId"></select></label>
         <label class="only-transfer">Ke dompet<select name="toWalletId"></select></label>
         <label>Anggota keluarga<input name="member" list="members" placeholder="cth. Ayah, Ibu"></label>
@@ -386,6 +386,12 @@
         <label class="when-month">Sampai bulan<input name="endMonth" type="month"></label>
         <label class="when-date">Tenggat<input name="deadline" type="date"></label>
         <label class="when-paid">Sudah dibayar sebelumnya (Rp)<input name="paidBefore" inputmode="numeric" placeholder="0"></label>
+        <fieldset class="wide when-cats">
+          <legend>Hitung otomatis dari kategori</legend>
+          <p class="hint">Semua pengeluaran di kategori yang dicentang ikut terhitung, walau tidak dipilih "Untuk target" saat dicatat (termasuk transaksi lama &amp; hasil impor).</p>
+          <div id="target-cats" class="check-list"></div>
+          <label class="check"><input type="checkbox" name="moveWallet"> <span id="target-move-text">Pindahkan juga pengeluaran di kategori ini ke dompet target</span></label>
+        </fieldset>
         <div class="wide icon-field" data-icon-field></div>
       </div>
       <p class="hint" id="target-kind-hint"></p>

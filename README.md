@@ -18,6 +18,7 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 - **📏 Batas belanja bulanan** (belanja harian, bensin, jajan): 🟢 Aman → ⚠️ Hampir habis (80%) → 🔴 Terlewati
 - **🏁 Pelunasan** (utang, uang pangkal): semua pembayaran dijumlahkan, lengkap dengan perkiraan bulan lunas, sampai 🎉 LUNAS
 - **🏦 Tabungan tujuan** (Lebaran, kurban, pajak kendaraan): terisi dari saldo dompetnya, tenggat terdekat didahulukan; 🟢 Terkumpul → ✅ Terbayar, dengan peringatan "perlu ±Rp…/hari"
+- Target bulanan & batas bisa **ditautkan ke kategori**: semua pengeluaran di kategori itu (termasuk transaksi lama dan hasil impor) otomatis terhitung, dengan pilihan memindahkan pengeluaran itu ke dompet target
 - Saat mencatat pengeluaran, pilih **Untuk target**: dompet, kategori, jumlah tagihan, dan catatan terisi otomatis. Begitu target tercapai muncul pemberitahuan 🎉
 - Ringkasan menampilkan kartu target bulan ini dan daftar yang perlu perhatian; konsultan ikut membaca status target
 
@@ -43,7 +44,7 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 [TARGET]
 # nama | dompet | jenis (bulanan/batas/lunas/tabungan) | jumlah | waktu (opsional) | sudah dibayar (pelunasan)
 🎓 SPP Kakak | Sekolah Anak | bulanan | Rp1.000.000 | Jan–Jun 2027
-🛒 Belanja harian | Kebutuhan | batas | Rp1.500.000
+🛒 Belanja harian | Kebutuhan | batas | Rp1.500.000 | kategori: Makanan & Minuman
 🤝 Utang ke saudara | Kebutuhan | lunas | Rp10.000.000 | | sudah Rp2.000.000
 🌙 Lebaran | Tabungan | tabungan | Rp3.000.000 | sebelum Feb 2027
 ```

@@ -381,3 +381,13 @@ dialog.sheet form { padding: 1rem 1.25rem 1.25rem; }
 .target-row .tx-main .target-line b { overflow-wrap: anywhere; }
 .target-row .badge { overflow: visible; white-space: nowrap; }
 .target-row .row-action { margin-left: auto; }
+
+/* Jenis target & tautan kategori */
+.target-row .tx-main .target-kind { font-size: .74rem; white-space: normal; }
+.target-group { margin: .7rem 0 .1rem; font-size: .8rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .03em; }
+.when-cats { border: 1px solid var(--grid); border-radius: 10px; padding: .5rem .7rem; }
+.when-cats legend { font-weight: 600; padding: 0 .3rem; }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .15rem .6rem; max-height: 220px; overflow: auto; margin: .3rem 0 .5rem; }
+label.check { display: flex; flex-direction: row; align-items: center; gap: .4rem; font-weight: 400; font-size: .9rem; }
+label.check input { width: auto; }
+#target-auto-hint { color: var(--good); margin-top: .25rem; }

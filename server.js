@@ -192,10 +192,22 @@ export function createApp(store, { password, secret } = {}) {
     if (used) throw httpError(409, `Kategori ini dipakai di ${used} transaksi. Ubah kategori transaksinya dulu, atau cukup ganti nama/ikonnya.`);
     if (categories.filter((c) => c.type === cat.type).length <= 1) throw httpError(409, "Minimal harus ada satu kategori.");
     await store.setConfig("categories", categories.filter((c) => c.id !== cat.id));
+    const { targets } = await loadConfig(store);
+    if (targets.some((t) => t.categories?.includes(cat.id))) {
+      await store.setConfig("targets", targets.map((t) => ({ ...t, categories: (t.categories ?? []).filter((id) => id !== cat.id) })));
+    }
     res.status(204).end();
   });
 
   // ---------- Target ----------
+  // Opsional saat menyimpan target bertaut kategori: jadikan dompet target sebagai dompet bawaan kategori itu
+  // dan pindahkan pengeluaran lama di kategori itu ke dompet target.
+  async function moveCategoryWallet(cfg, t, wanted) {
+    if (!wanted || !t.categories?.length) return 0;
+    const cats = cfg.categories.map((c) => (t.categories.includes(c.id) ? { ...c, walletId: t.walletId } : c));
+    await store.setConfig("categories", cats);
+    return store.setWalletByCategory(t.categories, t.walletId);
+  }
   app.get("/api/targets", async (req, res) => {
     const cfg = await loadConfig(store);
     const date = isValidDate(req.query.date) ? req.query.date : today();
@@ -204,20 +216,20 @@ export function createApp(store, { password, secret } = {}) {
   });
   app.post("/api/targets", async (req, res) => {
     const cfg = await loadConfig(store);
-    const t = normalizeTarget(req.body, cfg.wallets);
+    const t = normalizeTarget(req.body, cfg.wallets, {}, cfg.categories);
     if (cfg.targets.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) throw httpError(409, "Nama target sudah dipakai.");
     await store.setConfig("targets", [...cfg.targets, t]);
-    res.status(201).json(t);
+    res.status(201).json({ ...t, moved: await moveCategoryWallet(cfg, t, req.body?.moveWallet) });
   });
   app.put("/api/targets/:id", async (req, res) => {
     const cfg = await loadConfig(store);
     const i = cfg.targets.findIndex((x) => x.id === req.params.id);
     if (i < 0) throw httpError(404, "Target tidak ditemukan.");
-    const t = normalizeTarget(req.body, cfg.wallets, cfg.targets[i]);
+    const t = normalizeTarget(req.body, cfg.wallets, cfg.targets[i], cfg.categories);
     if (cfg.targets.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase())) throw httpError(409, "Nama target sudah dipakai.");
     cfg.targets[i] = t;
     await store.setConfig("targets", cfg.targets);
-    res.json(t);
+    res.json({ ...t, moved: await moveCategoryWallet(cfg, t, req.body?.moveWallet) });
   });
   // Tandai / batalkan "lunas bulan ini" untuk tagihan bulanan yang nominalnya berubah-ubah.
   app.post("/api/targets/:id/done", async (req, res) => {
