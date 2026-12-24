@@ -374,3 +374,10 @@ dialog.sheet form { padding: 1rem 1.25rem 1.25rem; }
 .small-seg button { font-size: .85rem; padding: .3rem .7rem; }
 #targets-card .segmented { margin-top: .25rem; }
 .toast.celebrate { background: var(--good); color: #fff; font-weight: 600; max-width: min(92vw, 520px); text-align: center; border-radius: 14px; }
+/* Baris target di layar sempit: nama & tanda tidak terpotong, tombol Lunas turun ke baris bawah bila perlu */
+.target-row { flex-wrap: wrap; }
+.target-row .tx-main { flex: 1 1 170px; }
+.target-row .tx-main .target-line { white-space: normal; overflow: visible; color: var(--text-primary); }
+.target-row .tx-main .target-line b { overflow-wrap: anywhere; }
+.target-row .badge { overflow: visible; white-space: nowrap; }
+.target-row .row-action { margin-left: auto; }
