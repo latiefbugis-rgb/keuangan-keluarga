@@ -272,9 +272,10 @@ export function createApp(store, { password, secret } = {}) {
     };
     if (req.query.commit !== "1") return res.json({ preview: true, ...summary });
     if (!plan.transactions.length) throw httpError(400, "Tidak ada transaksi yang bisa diimpor.");
+    // Transaksi disimpan dulu (satu transaksi database); kategori/dompet baru baru disimpan setelah berhasil.
+    await store.addMany(plan.transactions);
     await store.setConfig("wallets", [...cfg.wallets, ...plan.newWallets]);
     await store.setConfig("categories", [...cfg.categories, ...plan.newCategories]);
-    await store.addMany(plan.transactions);
     res.json({ preview: false, ...summary });
   });
 

@@ -22,7 +22,14 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   if (res.status === 401 && path !== "/api/login") { location.replace("/login.html"); throw new Error("Sesi berakhir."); }
   if (res.status === 204) return null;
-  const body = await res.json();
+  let body;
+  try { body = await res.json(); }
+  catch {
+    throw new Error(res.status === 504 || res.status === 502
+      ? "Server terlalu lama memproses (batas waktu habis). Coba lagi; bila tetap gagal, bagi file menjadi beberapa bagian."
+      : res.status === 413 ? "File terlalu besar untuk sekali kirim. Bagi file menjadi beberapa bagian."
+      : `Server tidak memberi jawaban yang dikenali (kode ${res.status}). Coba lagi sebentar lagi.`);
+  }
   if (!res.ok) throw new Error(body.error || "Terjadi kesalahan.");
   return body;
 }
