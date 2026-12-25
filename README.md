@@ -18,6 +18,7 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 - **📏 Batas belanja bulanan** (belanja harian, bensin, jajan): 🟢 Aman → ⚠️ Hampir habis (80%) → 🔴 Terlewati
 - **🏁 Pelunasan** (utang, uang pangkal): semua pembayaran dijumlahkan, lengkap dengan perkiraan bulan lunas, sampai 🎉 LUNAS
 - **🏦 Tabungan tujuan** (Lebaran, kurban, pajak kendaraan): terisi dari saldo dompetnya, tenggat terdekat didahulukan; 🟢 Terkumpul → ✅ Terbayar, dengan peringatan "perlu ±Rp…/hari"
+- **Isi target (sub-dompet)**: saldo dompet bisa disisihkan ke target-targetnya — langsung setelah pemasukan dibagi (angka terisi otomatis: tagihan, lalu batas belanja, tabungan, pelunasan) atau kapan saja lewat tombol **🎯 Isi target** di kartu dompet. Kartu dompet menampilkan dana yang disisihkan dan saldo bebas; pembayaran untuk target mengurangi isinya. Tabungan tujuan terisi dari dana yang disisihkan
 - Target bulanan & batas bisa **ditautkan ke kategori**: semua pengeluaran di kategori itu (termasuk transaksi lama dan hasil impor) otomatis terhitung, dengan pilihan memindahkan pengeluaran itu ke dompet target
 - Saat mencatat pengeluaran, pilih **Untuk target**: dompet, kategori, jumlah tagihan, dan catatan terisi otomatis. Begitu target tercapai muncul pemberitahuan 🎉
 - Ringkasan menampilkan kartu target bulan ini dan daftar yang perlu perhatian; konsultan ikut membaca status target
@@ -163,6 +164,7 @@ Uji PostgreSQL: `TEST_DATABASE_URL=postgresql://... npm test`.
 | POST | `/api/categories/bulk` | Buat kategori dari daftar teks |
 | GET | `/api/targets[?date=]` | Status semua target + ringkasan |
 | POST/PUT/DELETE | `/api/targets[/:id]` | Kelola target |
+| POST | `/api/targets/fund` | Tetapkan isi target `{items:[{targetId, isi}]}` (dibatasi saldo dompet) |
 | POST | `/api/targets/:id/done` | Tandai tagihan bulan ini lunas (`{done:false}` untuk membatalkan) |
 | GET/POST | `/api/plan[?commit=1]` | Rencana saat ini / pratinjau & terapkan rencana `{text}` |
 | POST | `/api/import[?commit=1]` | Pratinjau / simpan impor CSV (body: teks CSV) |

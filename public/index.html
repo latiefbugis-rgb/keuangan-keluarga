@@ -404,6 +404,22 @@
     </form>
   </dialog>
 
+  <dialog id="fund-dialog" class="sheet">
+    <form id="fund-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2>🎯 Isi Target</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <p class="hint" id="fund-intro"></p>
+      <div id="fund-body"></div>
+      <p class="error" id="fund-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary">Simpan isi target</button>
+        <button type="button" data-close id="fund-skip">Lewati</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="tooltip" class="tooltip" hidden></div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="app.js"></script>

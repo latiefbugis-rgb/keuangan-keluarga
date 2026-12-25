@@ -9,7 +9,7 @@ import { summarize, insights, shiftDate, normalizeTransaction, isValidDate, toIS
 import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryList, migrateTransaction } from "./lib/wallets.js";
 import { readRows, planImport } from "./lib/importer.js";
 import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
-import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, TARGET_KINDS } from "./lib/targets.js";
+import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, TARGET_KINDS } from "./lib/targets.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
@@ -211,8 +211,45 @@ export function createApp(store, { password, secret } = {}) {
   app.get("/api/targets", async (req, res) => {
     const cfg = await loadConfig(store);
     const date = isValidDate(req.query.date) ? req.query.date : today();
-    const statuses = targetStatus(cfg.targets, await store.all(), cfg.wallets, date);
-    res.json({ date, targets: statuses, summary: summarizeTargets(statuses) });
+    const all = await store.all();
+    const statuses = targetStatus(cfg.targets, all, cfg.wallets, date);
+    res.json({ date, targets: statuses, summary: summarizeTargets(statuses), wallets: fundSummary(statuses, all, cfg.wallets) });
+  });
+  // Isi target (sub-dompet): tetapkan isi baru tiap target; selisihnya dicatat sebagai penyisihan/pengembalian dana.
+  app.post("/api/targets/fund", async (req, res) => {
+    const cfg = await loadConfig(store);
+    const date = isValidDate(req.body?.date) ? req.body.date : today();
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    const all = await store.all();
+    const statuses = targetStatus(cfg.targets, all, cfg.wallets, today());
+    const byId = new Map(statuses.map((s) => [s.id, s]));
+    const wanted = new Map();
+    for (const it of items) {
+      const s = byId.get(it?.targetId);
+      if (!s) throw httpError(400, "Target tidak dikenal.");
+      const v = Math.round(Number(it.isi));
+      if (!Number.isFinite(v) || v < 0) throw httpError(400, `Isi ${s.name} harus angka 0 atau lebih.`);
+      wanted.set(s.id, v);
+    }
+    const sum = fundSummary(statuses, all, cfg.wallets);
+    for (const w of cfg.wallets) {
+      const reserved = statuses.filter((s) => s.walletId === w.id).reduce((a, s) => a + (wanted.has(s.id) ? wanted.get(s.id) : s.isi), 0);
+      const balance = sum[w.id].balance;
+      if (reserved > balance && reserved > sum[w.id].reserved) {
+        throw httpError(400, `Isi target di dompet ${w.icon} ${w.name} (Rp${reserved.toLocaleString("id-ID")}) melebihi saldonya (Rp${Math.max(0, balance).toLocaleString("id-ID")}).`);
+      }
+    }
+    const recs = [];
+    for (const [id, v] of wanted) {
+      const s = byId.get(id);
+      const delta = v - s.isiRaw;
+      if (v === s.isi || delta === 0) continue;
+      recs.push({ type: "fund", date, targetId: id, walletId: s.walletId, amount: Math.abs(delta), release: delta < 0, note: String(req.body?.note ?? "").slice(0, 200) });
+    }
+    if (recs.length) await store.addMany(recs);
+    const after = await store.all();
+    const st = targetStatus(cfg.targets, after, cfg.wallets, today());
+    res.json({ changed: recs.length, targets: st, wallets: fundSummary(st, after, cfg.wallets) });
   });
   app.post("/api/targets", async (req, res) => {
     const cfg = await loadConfig(store);
@@ -293,7 +330,8 @@ export function createApp(store, { password, secret } = {}) {
 
   app.get("/api/transactions", async (req, res) => {
     const { type, from, to } = req.query;
-    res.json(await store.list({ type, from, to }));
+    const list = await store.list({ type, from, to });
+    res.json(type ? list : list.filter((t) => t.type !== "fund")); // catatan isi target tidak tampil di riwayat
   });
 
   app.post("/api/transactions/check", async (req, res) => {

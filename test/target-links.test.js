@@ -71,3 +71,37 @@ test("API: tautan kategori + pindahkan pengeluaran lama ke dompet target", async
   await call("PUT", `/api/targets/${t.id}`, { name: "Belanja dapur", walletId: "w_keinginan", kind: "batas", amount: 200_000 });
   assert.deepEqual((await call("GET", "/api/targets")).body.targets[0].categories, ["makanan"]);
 });
+
+test("API: isi target dari saldo dompet, dibatasi saldo, dan dikurangi pembayaran", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kk-"));
+  const store = new FileStore(path.join(dir, "db.json"));
+  await prepareStore(store);
+  const server = createApp(store).listen(0);
+  after(() => server.close());
+  const url = `http://localhost:${server.address().port}`;
+  const call = async (method, p, body) => {
+    const r = await fetch(url + p, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const today = (await call("GET", "/api/meta")).body.today;
+  const spp = (await call("POST", "/api/targets", { name: "SPP", walletId: "w_tabungan", kind: "bulanan", amount: 600_000 })).body;
+  const leb = (await call("POST", "/api/targets", { name: "Lebaran", walletId: "w_tabungan", kind: "tabungan", amount: 3_000_000 })).body;
+  await call("POST", "/api/transactions", { type: "income", category: "in_gaji", amount: 1_000_000, date: today, splits: [{ walletId: "w_tabungan", amount: 1_000_000 }] });
+  let d = (await call("GET", "/api/targets")).body;
+  assert.deepEqual(d.wallets.w_tabungan.suggest, { [spp.id]: 600_000, [leb.id]: 400_000 });
+  // melebihi saldo ditolak
+  assert.equal((await call("POST", "/api/targets/fund", { items: [{ targetId: spp.id, isi: 600_000 }, { targetId: leb.id, isi: 500_000 }] })).status, 400);
+  let r = (await call("POST", "/api/targets/fund", { items: [{ targetId: spp.id, isi: 600_000 }, { targetId: leb.id, isi: 400_000 }] })).body;
+  assert.equal(r.changed, 2);
+  assert.deepEqual([r.wallets.w_tabungan.reserved, r.wallets.w_tabungan.free], [1_000_000, 0]);
+  // catatan isi tidak muncul di riwayat transaksi maupun jumlah transaksi
+  assert.equal((await call("GET", "/api/transactions")).body.length, 1);
+  // bayar SPP: isi SPP habis, saldo bebas tetap 0, lunas
+  await call("POST", "/api/transactions", { type: "expense", category: "pendidikan", amount: 600_000, date: today, walletId: "w_tabungan", targetId: spp.id });
+  d = (await call("GET", "/api/targets")).body;
+  const s = d.targets.find((x) => x.id === spp.id);
+  assert.deepEqual([s.isi, s.state, d.wallets.w_tabungan.free], [0, "lunas", 0]);
+  // pindahkan isi: kurangi Lebaran → dana kembali bebas
+  r = (await call("POST", "/api/targets/fund", { items: [{ targetId: leb.id, isi: 100_000 }] })).body;
+  assert.deepEqual([r.targets.find((x) => x.id === leb.id).isi, r.wallets.w_tabungan.free], [100_000, 300_000]);
+});

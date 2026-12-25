@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, parseWhen, formatWhen } from "../lib/targets.js";
+import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, parseWhen, formatWhen, fundSummary, suggestFunding } from "../lib/targets.js";
 import { parsePlan, applyPlan, exportPlan } from "../lib/plan.js";
 import { DEFAULT_CATEGORIES, DEFAULT_WALLETS, DEFAULT_SETTINGS } from "../lib/categories.js";
 import { FileStore } from "../lib/store.js";
@@ -12,6 +12,7 @@ import { createApp, prepareStore } from "../server.js";
 const W = DEFAULT_WALLETS;
 const T = (x) => normalizeTarget(x, W);
 const exp = (targetId, amount, date, walletId = "w_kebutuhan") => ({ type: "expense", category: "makanan", amount, date, walletId, targetId });
+const fund = (targetId, amount, date, release = false) => ({ type: "fund", targetId, amount, date, release });
 const inc = (amount, date, walletId) => ({ type: "income", category: "in_gaji", amount, date, splits: [{ walletId, amount }] });
 
 test("tagihan bulanan: lunas bulan ini, lalu kosong lagi bulan berikutnya", () => {
@@ -62,23 +63,53 @@ test("pelunasan: cicilan dijumlahkan, perkiraan lunas, lalu LUNAS", () => {
   assert.equal(s.detail, "LUNAS");
 });
 
-test("tabungan tujuan: saldo dompet mengisi tenggat terdekat dulu, lalu terbayar", () => {
+test("tabungan tujuan: terisi dari dana yang disisihkan, usulan tenggat terdekat dulu, lalu terbayar", () => {
   const lebaran = T({ name: "Lebaran", walletId: "w_tabungan", kind: "tabungan", amount: 3_000_000, deadline: "2027-01-31" });
   const kurban = T({ name: "Kurban", walletId: "w_tabungan", kind: "tabungan", amount: 2_000_000, deadline: "2027-04-30" });
   const tx = [inc(4_000_000, "2027-01-01", "w_tabungan")];
-  let [a, b] = targetStatus([kurban, lebaran], tx, W, "2027-01-11").sort((x, y) => x.name.localeCompare(y.name));
-  assert.equal(b.name, "Lebaran");
+  // belum disisihkan: saldo dompet tidak otomatis mengisi target
+  let st = targetStatus([kurban, lebaran], tx, W, "2027-01-11");
+  assert.ok(st.every((s) => s.progress === 0 && s.isi === 0));
+  // usulan: Lebaran (tenggat terdekat) penuh, sisanya ke Kurban
+  const sum = fundSummary(st, tx, W);
+  assert.deepEqual(sum.w_tabungan, { balance: 4_000_000, reserved: 0, free: 4_000_000, suggest: { [lebaran.id]: 3_000_000, [kurban.id]: 1_000_000 } });
+  const funded = [...tx, fund(lebaran.id, 3_000_000, "2027-01-02"), fund(kurban.id, 1_000_000, "2027-01-02")];
+  let [a, b] = targetStatus([kurban, lebaran], funded, W, "2027-01-11").sort((x, y) => x.name.localeCompare(y.name));
   assert.equal(b.state, "terkumpul");
   assert.equal(a.progress, 1_000_000);
   assert.equal(a.state, "kurang");
   assert.match(a.detail, /perlu ±Rp9\.175\/hari sampai 30 Apr 2027/);
-  // Lebaran dibayar: tetap tercapai, sisa saldo tidak bergeser ke kurban
-  const paid = [...tx, exp(lebaran.id, 3_000_000, "2027-01-28", "w_tabungan")];
+  assert.equal(fundSummary([a, b], funded, W).w_tabungan.free, 0);
+  // Lebaran dibayar dari isinya: terbayar, isi habis, dana bebas tidak berubah
+  const paid = [...funded, exp(lebaran.id, 3_000_000, "2027-01-28", "w_tabungan")];
   [a, b] = targetStatus([kurban, lebaran], paid, W, "2027-02-01").sort((x, y) => x.name.localeCompare(y.name));
   assert.equal(b.state, "terbayar");
+  assert.equal(b.isi, 0);
   assert.equal(a.progress, 1_000_000);
+  assert.deepEqual(fundSummary([a, b], paid, W).w_tabungan, { balance: 1_000_000, reserved: 1_000_000, free: 0, suggest: {} });
   // lewat tenggat
   assert.equal(targetStatus([lebaran], [], W, "2027-02-02")[0].state, "terlambat");
+});
+
+test("isi target: dikurangi pengeluaran sejak diisi; lebih dari isi diberi tanda", () => {
+  const spp = T({ name: "SPP", walletId: "w_kebutuhan", kind: "bulanan", amount: 1_000_000 });
+  const old = exp(spp.id, 1_000_000, "2026-11-05"); // sebelum target pernah diisi: tidak mengurangi isi
+  const tx = [inc(5_000_000, "2026-12-01", "w_kebutuhan"), old, fund(spp.id, 1_000_000, "2026-12-01")];
+  let [s] = targetStatus([spp], tx, W, "2026-12-02");
+  assert.equal(s.isi, 1_000_000);
+  assert.equal(s.need, 0);
+  [s] = targetStatus([spp], [...tx, exp(spp.id, 1_200_000, "2026-12-10")], W, "2026-12-11");
+  assert.equal(s.isi, 0);
+  assert.equal(s.overIsi, 200_000);
+  assert.equal(s.state, "lunas");
+  // bulan berikutnya butuh diisi lagi; dana yang dikembalikan (release) mengurangi isi
+  [s] = targetStatus([spp], [...tx, fund(spp.id, 400_000, "2026-12-03", true)], W, "2027-01-02");
+  assert.equal(s.isi, 600_000);
+  assert.equal(s.need, 400_000);
+  // usulan pengisian: tagihan dulu, baru batas, sesuai dana tersedia
+  const lim = T({ name: "Belanja", walletId: "w_kebutuhan", kind: "batas", amount: 2_000_000 });
+  const st = targetStatus([lim, spp], [], W, "2027-01-02");
+  assert.deepEqual([...suggestFunding(st, "w_kebutuhan", 1_500_000)], [[spp.id, 1_000_000], [lim.id, 500_000]]);
 });
 
 test("ringkasan & target yang baru tercapai", () => {

@@ -315,6 +315,7 @@ function openTx(t = null, preset = {}) {
   txForm.priority.innerHTML = opts(state.meta.priorities, null, (p) => p.label);
   txForm.walletId.innerHTML = walletOpts();
   fillTargetSelect(t?.targetId ?? preset.targetId ?? "", (t?.date ?? state.meta.today));
+  if (state.meta.targets.length) api("/api/targets").then((d) => { state.targetData = d; updateAutoTargetHint(); }).catch(() => {});
   txForm.fromWalletId.innerHTML = walletOpts();
   txForm.toWalletId.innerHTML = walletOpts(null, { withBalance: true });
   const d = t ?? { type: preset.type ?? "expense", date: state.meta.today, ...preset };
@@ -363,6 +364,11 @@ txForm.addEventListener("submit", async (e) => {
     else toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
     if (!tx.editing && body.date.slice(0, 7) !== state.txMonth) state.txMonth = body.date.slice(0, 7);
     await refreshAll();
+    if (!tx.editing && saved.type === "income") {
+      const incoming = new Map((saved.splits ?? []).map((s) => [s.walletId, s.amount]));
+      const withTargets = [...incoming.keys()].filter((id) => state.meta.targets.some((t) => t.walletId === id));
+      if (withTargets.length) openFund(withTargets, incoming);
+    }
   } catch (err) {
     $("#tx-error").textContent = err.message;
   }
@@ -534,7 +540,11 @@ function updateAutoTargetHint() {
   const el = $("#target-auto-hint");
   const linked = txForm.targetId.value ? [] : targetsOfTx({ type: "expense", category: txForm.category.value, date: txForm.date.value || state.meta.today });
   el.hidden = !linked.length;
-  el.textContent = linked.length ? `Otomatis dihitung ke 🎯 ${linked.map((x) => x.name).join(", ")} (dari kategori)` : "";
+  const chosen = state.meta.targets.filter((x) => x.id === txForm.targetId.value);
+  const isiOf = (x) => state.targetData?.targets.find((s) => s.id === x.id);
+  const isiText = [...chosen, ...linked].map(isiOf).filter((s) => s?.funded || s?.isi).map((s) => `isi ${s.name} tersisa ${rp(s.isi)}`).join(" · ");
+  el.hidden = !linked.length && !isiText;
+  el.textContent = [linked.length ? `Otomatis dihitung ke 🎯 ${linked.map((x) => x.name).join(", ")} (dari kategori)` : "", isiText ? `💰 ${isiText}` : ""].filter(Boolean).join(" — ");
 }
 
 function fillTargetSelect(selected, date) {
@@ -565,6 +575,64 @@ txForm.targetId.addEventListener("change", () => {
   updateAutoTargetHint();
 });
 txForm.targetId.addEventListener("change", () => { if (!txForm.targetId.value) updateAutoTargetHint(); });
+
+// ---------------- Isi target (sub-dompet) ----------------
+const fundDlg = $("#fund-dialog"), fundForm = $("#fund-form");
+async function openFund(walletIds, incoming = null) {
+  state.targetData = await api("/api/targets");
+  const d = state.targetData;
+  $("#fund-error").textContent = "";
+  $("#fund-intro").innerHTML = incoming
+    ? "Pemasukan sudah dibagi ke dompet. Sisihkan sekarang ke target di dalam setiap dompet: angka sudah diisi sesuai kebutuhan target (tagihan dulu, lalu batas belanja, tabungan, dan pelunasan). Ubah bila perlu, atau tekan <b>Lewati</b>."
+    : "Tentukan isi setiap target. Menurunkan isi mengembalikan dana ke saldo bebas dompet, jadi isi juga bisa dipindah antar target.";
+  $("#fund-skip").textContent = incoming ? "Lewati" : "Batal";
+  $("#fund-body").innerHTML = walletIds.map((wid) => {
+    const w = state.meta.wallets.find((x) => x.id === wid);
+    const fs = d.wallets[wid];
+    const ts = d.targets.filter((t) => t.walletId === wid && t.state !== "nonaktif")
+      .sort((a, b) => ({ bulanan: 0, batas: 1, tabungan: 2, lunas: 3 })[a.kind] - ({ bulanan: 0, batas: 1, tabungan: 2, lunas: 3 })[b.kind]);
+    if (!w || !fs || !ts.length) return "";
+    return `<section class="fund-wallet" data-wallet="${wid}" data-balance="${fs.balance}" data-others="${fs.reserved - ts.reduce((a, t) => a + t.isi, 0)}">
+      <h3>${esc(w.icon)} ${esc(w.name)} <small class="muted">${incoming?.get(wid) ? `masuk ${rp(incoming.get(wid))} · ` : ""}saldo ${rp(fs.balance)}</small></h3>
+      ${ts.map((t) => {
+        const val = t.isi + (fs.suggest[t.id] ?? 0);
+        return `<label class="fund-row">
+          <span class="fund-name">${esc(t.icon)} ${esc(t.name)}<small class="muted">${KIND_CHIP[t.kind]} · isi sekarang ${rp(t.isi)}${t.need ? ` · perlu ${rp(t.need)}` : " · cukup"}</small></span>
+          <input inputmode="numeric" data-target="${t.id}" data-current="${t.isi}" value="${fmtInput(val)}" aria-label="Isi ${esc(t.name)}">
+        </label>`;
+      }).join("")}
+      <p class="fund-free">Sisa bebas di ${esc(w.name)}: <b data-free></b></p>
+    </section>`;
+  }).join("") || `<p class="muted">Belum ada target aktif di dompet ini. Tambahkan dengan <b>+ Target</b>.</p>`;
+  updateFundTotals();
+  fundDlg.showModal();
+}
+function updateFundTotals() {
+  for (const sec of $$("#fund-body .fund-wallet")) {
+    const used = $$("input[data-target]", sec).reduce((a, i) => a + digits(i.value), 0);
+    const free = Number(sec.dataset.balance) - Number(sec.dataset.others) - used;
+    const el = $("[data-free]", sec);
+    el.textContent = rp(free);
+    el.classList.toggle("neg", free < 0);
+  }
+}
+$("#fund-body").addEventListener("input", (e) => {
+  if (!e.target.matches("input[data-target]")) return;
+  e.target.value = fmtInput(digits(e.target.value));
+  updateFundTotals();
+});
+fundForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const items = $$("#fund-body input[data-target]")
+    .filter((i) => digits(i.value) !== Number(i.dataset.current))
+    .map((i) => ({ targetId: i.dataset.target, isi: digits(i.value) }));
+  try {
+    const r = items.length ? await api("/api/targets/fund", { method: "POST", body: JSON.stringify({ items }) }) : { changed: 0 };
+    fundDlg.close();
+    toast(r.changed ? `💰 Isi ${r.changed} target diperbarui` : "Tidak ada perubahan isi target");
+    await refreshAll();
+  } catch (err) { $("#fund-error").textContent = err.message; }
+});
 txForm.walletId.addEventListener("change", () => {
   const t = state.meta.targets.find((x) => x.id === txForm.targetId.value);
   if (t && t.walletId !== txForm.walletId.value) txForm.targetId.value = "";
@@ -587,6 +655,7 @@ const targetRow = (t) => `
       <span class="target-kind">${KIND_CHIP[t.kind]}${t.categories?.length ? ` · 🔗 ${esc(t.categories.map((id) => catOf(id)?.name).filter(Boolean).join(", "))}` : ""}</span>
       ${t.state !== "nonaktif" ? `<span class="bar ${t.state}"><i style="width:${Math.min(100, t.percent)}%"></i></span>` : ""}
       <small>${t.kind === "batas" ? "Terpakai" : t.kind === "bulanan" ? "Dibayar" : "Tercapai"} ${rp(t.progress)} / ${rp(t.amount)} · ${esc(t.detail)}</small>
+      ${t.funded || t.isi ? `<small class="isi-line">💰 Isi tersisa <b>${rp(t.isi)}</b>${t.overIsi ? ` · <span class="warn-text">⚠️ melebihi isi ${rp(t.overIsi)}, diambil dari saldo bebas</span>` : ""}</small>` : ""}
     </span>
     ${t.kind === "bulanan" && t.state !== "nonaktif" && (!t.achieved || t.manual) ? `<button class="row-action" data-mark-done="${t.id}" data-done="${t.manual ? "0" : "1"}">${t.manual ? "Batal" : "✓ Lunas"}</button>` : ""}
   </div>`;
@@ -620,6 +689,11 @@ function renderTargetLists() {
     if (!el) continue;
     const all = d.targets.filter((t) => t.walletId === w.id);
     if (!all.length) { el.innerHTML = ""; continue; }
+    const fs = d.wallets?.[w.id];
+    const needTotal = all.reduce((a, t) => a + t.need, 0);
+    const fundBar = fs ? `<div class="fund-bar">
+      <span>Disisihkan ke target <b>${rp(fs.reserved)}</b> · Bebas <b class="${fs.free < 0 ? "neg" : ""}">${rp(fs.free)}</b>${needTotal ? ` · masih perlu ${rp(needTotal)}` : ""}</span>
+      <button type="button" data-fund-wallet="${w.id}">🎯 Isi target</button></div>` : "";
     const shown = all.filter((t) => targetFilter === "all" || (targetFilter === "done" ? t.achieved : !t.achieved && t.state !== "nonaktif"))
       .sort((a, b) => (a.state === "nonaktif") - (b.state === "nonaktif") || a.achieved - b.achieved || order[a.kind] - order[b.kind]);
     const done = all.filter((t) => t.achieved).length, active = all.filter((t) => t.state !== "nonaktif").length;
@@ -629,7 +703,7 @@ function renderTargetLists() {
       const rows = shown.filter((t) => t.kind === k.id);
       return rows.length ? `<h4 class="target-group">${k.icon} ${k.label}</h4>${rows.map(targetRow).join("")}` : "";
     }).join("");
-    el.innerHTML = `<details ${wasOpen || targetFilter !== "all" ? "open" : ""}>
+    el.innerHTML = fundBar + `<details ${wasOpen || targetFilter !== "all" ? "open" : ""}>
       <summary>🎯 ${active} target · ${done} ✅${warn ? " · 🔴 perlu perhatian" : ""}</summary>
       ${groups || `<p class="muted small">Tidak ada target pada filter ini.</p>`}
     </details>`;
@@ -644,6 +718,8 @@ document.addEventListener("click", async (e) => {
     await loadTargets();
     return;
   }
+  const fb = e.target.closest("[data-fund-wallet]");
+  if (fb) { e.preventDefault(); openFund([fb.dataset.fundWallet]); return; }
   const ed = e.target.closest("[data-edit-target]");
   if (ed) openTarget(state.meta.targets.find((t) => t.id === ed.dataset.editTarget));
 });
