@@ -10,7 +10,7 @@ import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryLi
 import { readRows, planImport } from "./lib/importer.js";
 import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
 import { remapConfig, remapStore } from "./lib/merge.js";
-import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, allocateByTargets, fundsForSplits, TARGET_KINDS } from "./lib/targets.js";
+import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, allocateByTargets, fundsForSplits, targetsOfTransaction, TARGET_KINDS } from "./lib/targets.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
@@ -298,7 +298,16 @@ export function createApp(store, { password, secret } = {}) {
     const date = isValidDate(req.query.date) ? req.query.date : today();
     const all = await store.all();
     const statuses = targetStatus(cfg.targets, all, cfg.wallets, date);
-    res.json({ date, targets: statuses, summary: summarizeTargets(statuses), wallets: fundSummary(statuses, all, cfg.wallets), plan: monthPlan(cfg, all, statuses, date) });
+    // Pengeluaran bulan ini yang tidak dihitung ke target mana pun, per kategori (untuk tab Anggaran).
+    const month = date.slice(0, 7), untracked = new Map();
+    for (const t of all) {
+      if (t.type !== "expense" || t.date.slice(0, 7) !== month || targetsOfTransaction(t, cfg.targets).length) continue;
+      const u = untracked.get(t.category) ?? { category: t.category, amount: 0, count: 0 };
+      u.amount += t.amount; u.count++;
+      untracked.set(t.category, u);
+    }
+    res.json({ date, targets: statuses, summary: summarizeTargets(statuses), wallets: fundSummary(statuses, all, cfg.wallets), plan: monthPlan(cfg, all, statuses, date),
+      untracked: [...untracked.values()].sort((a, b) => b.amount - a.amount) });
   });
   // Isi target (sub-dompet): tetapkan isi baru tiap target; selisihnya dicatat sebagai penyisihan/pengembalian dana.
   app.post("/api/targets/fund", async (req, res) => {

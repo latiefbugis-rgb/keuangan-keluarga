@@ -424,3 +424,41 @@ label.check input { width: auto; }
 .form-grid > label, .form-grid > * { min-width: 0; }
 .form-grid input, .form-grid select { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 dialog.sheet form { overflow-x: hidden; }
+
+/* ================= Anggaran (tabel) ================= */
+.sheet-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: .5rem -.25rem 0; }
+.budget-sheet { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 860px; font-size: .88rem; }
+.budget-sheet th, .budget-sheet td { padding: .35rem .5rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; background: var(--surface-1); }
+.budget-sheet thead th { position: sticky; top: 0; z-index: 2; font-size: .78rem; color: var(--text-secondary); font-weight: 600; white-space: nowrap; }
+.budget-sheet .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.budget-sheet .sticky { position: sticky; left: 0; z-index: 1; min-width: 210px; max-width: 260px; box-shadow: 1px 0 0 var(--border); }
+.budget-sheet thead th.sticky { z-index: 3; }
+.budget-sheet .bg-group th { background: var(--bg); font-size: .9rem; padding-top: .6rem; }
+.budget-sheet .bg-sub td, .budget-sheet tfoot td { font-weight: 600; background: var(--bg); }
+.budget-sheet tfoot td { border-top: 2px solid var(--text-secondary); font-size: .95rem; }
+.budget-sheet tr.off td { opacity: .5; }
+.budget-sheet td small { display: block; font-size: .72rem; line-height: 1.2; margin-top: .1rem; white-space: normal; }
+.budget-sheet td .bar { display: block; margin: .2rem 0 0 auto; width: 90px; }
+.budget-sheet .neg { color: var(--critical); }
+.bg-name { display: flex; align-items: center; gap: .3rem; }
+.budget-sheet .cell { width: 100%; min-width: 0; border: 1px solid transparent; background: transparent; padding: .2rem .3rem; border-radius: 6px; }
+.budget-sheet .cell:hover { border-color: var(--border); }
+.budget-sheet .cell:focus { border-color: var(--accent); background: var(--surface-1); outline: none; }
+.budget-sheet input.cell.num { text-align: right; min-width: 7.5rem; }
+.budget-sheet select.cell { min-width: 9rem; }
+.budget-sheet .bg-new .cell { border-style: dashed; border-color: var(--border); }
+#tab-budget .filters { display: flex; gap: .5rem; flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .tabs button { font-size: .68rem; padding-left: .1rem; padding-right: .1rem; }
+  .budget-sheet .sticky { min-width: 160px; max-width: 180px; }
+}
+@media (max-width: 800px) {
+  /* 5 menu + tombol +: tombol + mengikuti celahnya (setelah 2 menu), bukan tengah layar */
+  .fab { left: calc(.25rem + 2 * (100vw - .5rem - 64px) / 5 + 32px); }
+  .tabs button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* tabel anggaran di HP: kolom jenis cukup ikonnya, angka target langsung terlihat */
+  .budget-sheet { min-width: 720px; font-size: .82rem; }
+  .budget-sheet .sticky { min-width: 140px; max-width: 150px; }
+  .budget-sheet select.cell { min-width: 3.4rem; width: 3.4rem; }
+  .budget-sheet input.cell.num { min-width: 6.2rem; }
+}

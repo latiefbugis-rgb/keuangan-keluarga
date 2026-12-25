@@ -70,6 +70,7 @@ function showTab(name) {
   if (name === "dashboard") loadSummary();
   if (name === "transactions") loadTransactions();
   if (name === "wallets") renderWallets();
+  if (name === "budget") loadBudget();
   if (name === "settings") renderSettings();
   if (name === "chat") $("#chat-input").focus();
 }
@@ -1273,3 +1274,176 @@ $("#clear-chat").addEventListener("click", () => { chat = []; saveChat(); render
   renderChat();
   loadSummary();
 })();
+
+// ---------------- Anggaran (tabel seperti spreadsheet) ----------------
+const bg = { month: null, data: null };
+const MONTHLY_KINDS = ["bulanan", "batas"];
+const monthTitle = (ym) => new Date(ym + "-01T00:00:00").toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+const lastDay = (ym) => { const [y, m] = ym.split("-").map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
+async function loadBudget() {
+  bg.month ??= state.meta.today.slice(0, 7);
+  $("#bg-month-label").textContent = monthTitle(bg.month);
+  const cur = state.meta.today.slice(0, 7);
+  const date = bg.month === cur ? state.meta.today : lastDay(bg.month);
+  bg.data = await api(`/api/targets?date=${date}`);
+  renderBudget();
+}
+$("#bg-prev").addEventListener("click", () => { bg.month = shiftMonth(bg.month, -1); loadBudget(); });
+$("#bg-next").addEventListener("click", () => { bg.month = shiftMonth(bg.month, 1); loadBudget(); });
+$("#bg-this-month").addEventListener("click", () => { bg.month = state.meta.today.slice(0, 7); loadBudget(); });
+$("#bg-view").addEventListener("change", renderBudget);
+
+// Angka per baris: target, per bulan, terpakai/terkumpul, sisa.
+function budgetRow(s) {
+  const monthly = MONTHLY_KINDS.includes(s.kind);
+  const perMonth = s.state === "nonaktif" ? 0 : monthly ? s.amount : s.kind === "tabungan" ? s.monthReq : 0;
+  const used = s.progress ?? 0;
+  const left = s.amount - used;
+  return { perMonth, used, left, monthly };
+}
+function budgetRows() {
+  const view = $("#bg-view").value;
+  return bg.data.targets.filter((s) => view === "all" || (view === "monthly" ? MONTHLY_KINDS.includes(s.kind) : !MONTHLY_KINDS.includes(s.kind)));
+}
+function renderBudget() {
+  const d = bg.data;
+  if (!d) return;
+  const keep = document.activeElement?.dataset?.cell;
+  const order = { bulanan: 0, batas: 1, tabungan: 2, lunas: 3 };
+  const rows = budgetRows();
+  const kindOpts = (k) => state.meta.targetKinds.map((x) => `<option value="${x.id}" ${x.id === k ? "selected" : ""}>${x.icon} ${x.label}</option>`).join("");
+  const usedLabel = (k) => (k === "batas" ? "terpakai" : k === "bulanan" ? "dibayar" : k === "lunas" ? "terbayar" : "terkumpul");
+  let html = `<thead><tr><th class="sticky">Pos / target</th><th>Jenis</th><th class="num">Target</th><th class="num">Per bulan</th><th class="num">Terpakai / terkumpul</th><th class="num">Sisa</th><th class="num">Isi</th><th>Status</th><th></th></tr></thead>`;
+  const tot = { amount: 0, perMonth: 0, used: 0, left: 0, isi: 0 };
+  for (const w of state.meta.wallets) {
+    const list = rows.filter((s) => s.walletId === w.id).sort((a, b) => order[a.kind] - order[b.kind] || b.amount - a.amount);
+    const fs = d.wallets?.[w.id];
+    if (!list.length && !state.meta.targets.some((t) => t.walletId === w.id)) continue;
+    const sub = { amount: 0, perMonth: 0, used: 0, left: 0, isi: 0 };
+    html += `<tbody><tr class="bg-group"><th class="sticky" colspan="9">${esc(w.icon)} ${esc(w.name)}
+      <small class="muted">· saldo ${rp(fs?.balance ?? w.balance ?? 0)}${fs ? ` · disisihkan ${rp(fs.reserved)} · bebas ${rp(fs.free)}` : ""}</small></th></tr>`;
+    for (const s of list) {
+      const r = budgetRow(s);
+      if (s.state !== "nonaktif") {
+        if (r.monthly) { sub.amount += s.amount; sub.used += r.used; sub.left += r.left; }
+        sub.perMonth += r.perMonth; sub.isi += s.isi;
+      }
+      const leftCls = r.left < 0 ? "neg" : "";
+      html += `<tr class="${s.state === "nonaktif" ? "off" : ""}" data-row="${s.id}">
+        <td class="sticky"><span class="bg-name"><span>${esc(s.icon)}</span><input class="cell" data-cell="${s.id}:name" data-field="name" value="${esc(s.name)}" aria-label="Nama"></span>
+          <small class="muted">${esc(s.detail ?? "")}</small></td>
+        <td><select class="cell" data-cell="${s.id}:kind" data-field="kind" aria-label="Jenis">${kindOpts(s.kind)}</select></td>
+        <td class="num"><input class="cell num" data-cell="${s.id}:amount" data-field="amount" inputmode="numeric" value="${fmtInput(s.amount)}" aria-label="Target"></td>
+        <td class="num">${r.perMonth ? rp(r.perMonth) : "—"}</td>
+        <td class="num">${rp(r.used)}<span class="bar ${s.state}"><i style="width:${Math.min(100, s.percent ?? 0)}%"></i></span><small class="muted">${usedLabel(s.kind)} · ${Math.round(s.percent ?? 0)}%</small></td>
+        <td class="num ${leftCls}">${r.left < 0 ? "lebih " + rp(-r.left) : rp(r.left)}</td>
+        <td class="num">${s.isi ? rp(s.isi) : "—"}</td>
+        <td>${badge(s.state)}</td>
+        <td><button type="button" class="icon-btn" data-bg-edit="${s.id}" aria-label="Pengaturan lengkap">⋯</button></td>
+      </tr>`;
+    }
+    html += `<tr class="bg-new"><td class="sticky"><input class="cell" data-new-name="${w.id}" placeholder="+ Tambah pos di ${esc(w.name)}" aria-label="Nama pos baru"></td>
+      <td><select class="cell" data-new-kind="${w.id}">${kindOpts("batas")}</select></td>
+      <td class="num"><input class="cell num" data-new-amount="${w.id}" inputmode="numeric" placeholder="Rp" aria-label="Target pos baru"></td>
+      <td colspan="6"><button type="button" class="link small" data-new-add="${w.id}">Tambah</button></td></tr>`;
+    html += `<tr class="bg-sub"><td class="sticky">Subtotal ${esc(w.name)}</td><td></td><td class="num">${rp(sub.amount)}</td><td class="num">${rp(sub.perMonth)}</td><td class="num">${rp(sub.used)}</td><td class="num ${sub.left < 0 ? "neg" : ""}">${rp(sub.left)}</td><td class="num">${rp(sub.isi)}</td><td colspan="2"></td></tr></tbody>`;
+    for (const k of Object.keys(tot)) tot[k] += sub[k];
+  }
+  html += `<tfoot><tr><td class="sticky">TOTAL</td><td></td><td class="num">${rp(tot.amount)}</td><td class="num">${rp(tot.perMonth)}</td><td class="num">${rp(tot.used)}</td><td class="num ${tot.left < 0 ? "neg" : ""}">${rp(tot.left)}</td><td class="num">${rp(tot.isi)}</td><td colspan="2"></td></tr></tfoot>`;
+  $("#bg-table").innerHTML = html;
+  bg.totals = tot;
+
+  const p = d.plan, sm = d.summary;
+  const exp = p?.expected || 0;
+  const untrackedSum = (d.untracked ?? []).reduce((a, u) => a + u.amount, 0);
+  $("#bg-summary").innerHTML = `<div class="target-stats">
+      <div><b>${rp(tot.perMonth)}</b><span>kebutuhan per bulan${exp ? ` · ${Math.round((tot.perMonth / exp) * 100)}% dari perkiraan pemasukan ${rpShort(exp)}` : ""}</span></div>
+      <div><b>${rp(tot.used)}</b><span>terpakai dari tagihan & batas (${rp(tot.amount)})</span></div>
+      <div class="${tot.perMonth > exp && exp ? "bad" : ""}"><b>${exp ? rp(exp - tot.perMonth) : "—"}</b><span>${exp ? (exp >= tot.perMonth ? "sisa perkiraan untuk pelunasan & lainnya" : "kekurangan dibanding perkiraan pemasukan") : "isi perkiraan pemasukan di tab Dompet"}</span></div>
+      <div><b>${sm.bills.done}/${sm.bills.total}</b><span>tagihan lunas · ${sm.limits.over} batas terlewati</span></div>
+      ${untrackedSum ? `<div><b>${rp(untrackedSum)}</b><span>pengeluaran di luar target</span></div>` : ""}
+    </div>`;
+
+  const ut = d.untracked ?? [];
+  $("#bg-untracked-card").hidden = !ut.length;
+  const cat = (id) => state.meta.categories.find((c) => c.id === id);
+  $("#bg-untracked").innerHTML = `<thead><tr><th class="sticky">Kategori</th><th class="num">Bulan ini</th><th class="num">Transaksi</th><th>Dompet bawaan</th><th></th></tr></thead><tbody>` +
+    ut.map((u) => { const c = cat(u.category); return `<tr><td class="sticky">${esc(c?.icon ?? "🏷️")} ${esc(c?.name ?? u.category)}</td><td class="num">${rp(u.amount)}</td><td class="num">${u.count}</td>
+      <td>${c?.walletId ? `${walletIcon(c.walletId)} ${esc(walletLabel(c.walletId))}` : "—"}</td>
+      <td><button type="button" class="link small" data-make-limit="${esc(u.category)}">+ Jadikan batas</button></td></tr>`; }).join("") + `</tbody>`;
+  if (keep) $(`[data-cell="${keep}"]`)?.focus();
+}
+
+async function afterBudgetChange(msg) {
+  toast(msg);
+  await refreshMeta();
+  await loadBudget();
+}
+$("#bg-table").addEventListener("input", (e) => {
+  if (e.target.matches("input.num")) e.target.value = e.target.value ? fmtInput(digits(e.target.value)) : "";
+});
+$("#bg-table").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input.cell")) { e.preventDefault(); e.target.blur(); } });
+$("#bg-table").addEventListener("change", async (e) => {
+  const el = e.target, field = el.dataset.field;
+  if (!field) return;
+  const id = el.closest("[data-row]").dataset.row;
+  const t = state.meta.targets.find((x) => x.id === id);
+  if (!t) return;
+  const value = field === "amount" ? digits(el.value) : el.value;
+  if (String(t[field]) === String(value)) return;
+  try {
+    await api(`/api/targets/${id}`, { method: "PUT", body: JSON.stringify({ ...t, [field]: value }) });
+    await afterBudgetChange(`${t.icon} ${field === "amount" ? `Target ${t.name} → ${rp(value)}` : `${t.name} diperbarui`}`);
+  } catch (err) {
+    toast(err.message);
+    renderBudget();
+  }
+});
+document.addEventListener("click", async (e) => {
+  const ed = e.target.closest("[data-bg-edit]");
+  if (ed) return openTarget(state.meta.targets.find((x) => x.id === ed.dataset.bgEdit));
+  const add = e.target.closest("[data-new-add]");
+  if (add) {
+    const w = add.dataset.newAdd;
+    const name = $(`[data-new-name="${w}"]`).value.trim(), amount = digits($(`[data-new-amount="${w}"]`).value);
+    if (!name || !amount) return toast("Isi nama dan jumlah target dulu.");
+    try {
+      await api("/api/targets", { method: "POST", body: JSON.stringify({ name, walletId: w, kind: $(`[data-new-kind="${w}"]`).value, amount }) });
+      await afterBudgetChange(`Pos "${name}" ditambahkan`);
+    } catch (err) { toast(err.message); }
+  }
+  const mk = e.target.closest("[data-make-limit]");
+  if (mk) {
+    const c = state.meta.categories.find((x) => x.id === mk.dataset.makeLimit);
+    const u = bg.data.untracked.find((x) => x.category === mk.dataset.makeLimit);
+    const walletId = c?.walletId && state.meta.wallets.some((w) => w.id === c.walletId) ? c.walletId : state.meta.wallets[0]?.id;
+    const amount = Math.ceil((u?.amount || 100000) / 50000) * 50000;
+    const name = c ? c.name : "Batas baru";
+    const taken = state.meta.targets.some((t) => t.name.toLowerCase() === name.toLowerCase());
+    try {
+      await api("/api/targets", { method: "POST", body: JSON.stringify({ name: taken ? `Batas ${name}` : name, icon: c?.icon, walletId, kind: "batas", amount, categories: c ? [c.id] : [] }) });
+      await afterBudgetChange(`📏 Batas ${name} ${rp(amount)} dibuat — ubah angkanya di tabel`);
+    } catch (err) { toast(err.message); }
+  }
+});
+// Simpan dari dialog target juga memperbarui tabel bila tab Anggaran terbuka (lewat refreshAll → showTab).
+
+$("#bg-csv").addEventListener("click", () => {
+  const d = bg.data;
+  if (!d) return;
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const kindLabel = (k) => state.meta.targetKinds.find((x) => x.id === k)?.label ?? k;
+  const lines = [["Dompet", "Pos", "Jenis", "Target", "Per bulan", "Terpakai/terkumpul", "Sisa", "Isi", "Status", "Keterangan"].map(q).join(";")];
+  for (const s of budgetRows()) {
+    const r = budgetRow(s);
+    lines.push([walletLabel(s.walletId), s.name, kindLabel(s.kind), s.amount, r.perMonth, r.used, r.left, s.isi, (STATE_BADGE[s.state] ?? ["", s.state])[1], s.detail].map(q).join(";"));
+  }
+  for (const u of d.untracked ?? []) {
+    const c = state.meta.categories.find((x) => x.id === u.category);
+    lines.push(["(di luar target)", c?.name ?? u.category, "", "", "", u.amount, "", "", "", `${u.count} transaksi`].map(q).join(";"));
+  }
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `anggaran-${bg.month}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});

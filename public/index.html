@@ -18,6 +18,7 @@
       <button role="tab" data-tab="dashboard" aria-selected="true"><span class="ico">📊</span>Ringkasan</button>
       <button role="tab" data-tab="transactions" aria-selected="false"><span class="ico">📝</span>Transaksi</button>
       <span class="fab-slot" aria-hidden="true"></span>
+      <button role="tab" data-tab="budget" aria-selected="false"><span class="ico">📋</span>Anggaran</button>
       <button role="tab" data-tab="wallets" aria-selected="false"><span class="ico">👛</span>Dompet</button>
       <button role="tab" data-tab="chat" aria-selected="false"><span class="ico">💬</span>Konsultan</button>
     </nav>
@@ -132,6 +133,38 @@
     </section>
 
     <!-- ============ DOMPET ============ -->
+    <section id="tab-budget" class="tab-panel" hidden>
+      <div class="toolbar">
+        <div class="period-nav month-nav">
+          <button id="bg-prev" aria-label="Bulan sebelumnya">‹</button>
+          <span id="bg-month-label">…</span>
+          <button id="bg-next" aria-label="Bulan berikutnya">›</button>
+          <button id="bg-this-month" class="link">Bulan ini</button>
+        </div>
+        <div class="filters">
+          <select id="bg-view" aria-label="Tampilkan">
+            <option value="all">Semua target</option>
+            <option value="monthly">Tagihan & batas bulanan</option>
+            <option value="long">Tabungan & pelunasan</option>
+          </select>
+          <button id="bg-csv" type="button">⬇️ Unduh CSV</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Anggaran & Target Pengeluaran</h2>
+        </div>
+        <div id="bg-summary"></div>
+        <div class="sheet-wrap"><table class="budget-sheet" id="bg-table"></table></div>
+        <p class="hint">Ketuk nama, jenis, atau angka target untuk mengubahnya; perubahan langsung tersimpan dan ikut berubah di tab Dompet (dan di pembagian otomatis). Tombol ⋯ membuka pengaturan lengkap: dompet, ikon, masa berlaku, tenggat, dan kategori yang ditautkan.</p>
+      </div>
+      <div class="card" id="bg-untracked-card" hidden>
+        <h2>Pengeluaran di luar target</h2>
+        <p class="muted small">Pengeluaran bulan ini yang belum dihitung ke target mana pun. Tekan <b>+ Jadikan batas</b> untuk membuat batas belanja bulanan yang langsung tertaut ke kategorinya.</p>
+        <div class="sheet-wrap"><table class="budget-sheet" id="bg-untracked"></table></div>
+      </div>
+    </section>
+
     <section id="tab-wallets" class="tab-panel" hidden>
       <div class="card total-card">
         <div>
