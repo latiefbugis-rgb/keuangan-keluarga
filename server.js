@@ -10,7 +10,7 @@ import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryLi
 import { readRows, planImport } from "./lib/importer.js";
 import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
 import { remapConfig, remapStore } from "./lib/merge.js";
-import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, TARGET_KINDS } from "./lib/targets.js";
+import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, allocateByTargets, fundsForSplits, TARGET_KINDS } from "./lib/targets.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona waktu keluarga, tidak bergantung zona waktu server. */
@@ -162,16 +162,64 @@ export function createApp(store, { password, secret } = {}) {
   app.post("/api/categories/:id/merge", mergeRoute("category"));
   app.put("/api/settings", async (req, res) => {
     const { wallets, settings } = await loadConfig(store);
-    const rem = req.body?.remainderWalletId || null;
-    if (rem && !wallets.some((w) => w.id === rem)) throw httpError(400, "Dompet sisa tidak dikenal.");
-    const next = { ...settings, remainderWalletId: rem };
+    const next = { ...settings };
+    if ("remainderWalletId" in (req.body ?? {})) {
+      const rem = req.body.remainderWalletId || null;
+      if (rem && !wallets.some((w) => w.id === rem)) throw httpError(400, "Dompet sisa tidak dikenal.");
+      next.remainderWalletId = rem;
+    }
+    if ("allocMode" in (req.body ?? {})) {
+      if (!["percent", "target"].includes(req.body.allocMode)) throw httpError(400, "Cara pembagian tidak dikenal.");
+      next.allocMode = req.body.allocMode;
+    }
+    if ("expectedIncome" in (req.body ?? {})) {
+      const v = Math.round(Number(req.body.expectedIncome) || 0);
+      if (v < 0) throw httpError(400, "Perkiraan pemasukan tidak boleh negatif.");
+      next.expectedIncome = v;
+    }
     await store.setConfig("settings", next);
     res.json(next);
   });
+
+  // ---------- Pembagian otomatis sesuai target ----------
+  const splittable = (cfg, t) => t.type === "income" && !cfg.categories.find((c) => c.id === t.category)?.directWalletId;
+  // Perkiraan pemasukan sebulan: isian sendiri, atau rata-rata 3 bulan penuh terakhir yang ada pemasukannya.
+  function incomeOutlook(cfg, all, date, excludeId = null) {
+    const month = date.slice(0, 7);
+    const per = new Map();
+    for (const t of all) if (t.id !== excludeId && splittable(cfg, t)) per.set(t.date.slice(0, 7), (per.get(t.date.slice(0, 7)) ?? 0) + t.amount);
+    const past = [...per].filter(([m]) => m < month).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 3);
+    const avg = past.length ? Math.round(past.reduce((a, [, v]) => a + v, 0) / past.length) : 0;
+    return { expected: cfg.settings.expectedIncome || avg, expectedSource: cfg.settings.expectedIncome ? "manual" : past.length ? "rata-rata" : "belum ada", received: per.get(month) ?? 0 };
+  }
+  const targetMode = (cfg, category) => cfg.settings.allocMode === "target" && cfg.targets.length > 0 && !cfg.categories.find((c) => c.id === category)?.directWalletId;
+  function planIncome(cfg, all, { amount, date, excludeId = null }) {
+    const base = all.filter((t) => !(excludeId && (t.id === excludeId || t.sourceId === excludeId)));
+    const statuses = targetStatus(cfg.targets, base, cfg.wallets, date);
+    const out = incomeOutlook(cfg, base, date);
+    return { ...allocateByTargets(amount, statuses, { remainderWalletId: cfg.settings.remainderWalletId, ...out }), ...out };
+  }
+  // Setelah pemasukan disimpan (mode otomatis): isi target sesuai pembagian dompet yang disimpan.
+  async function autoFund(cfg, rec) {
+    if (rec?.type !== "income" || !targetMode(cfg, rec.category)) return 0;
+    const plan = planIncome(cfg, await store.all(), { amount: rec.amount, date: rec.date, excludeId: rec.id });
+    const funds = fundsForSplits(plan.funds, rec.splits ?? []);
+    if (funds.length) await store.addMany(funds.map((f) => ({ type: "fund", date: rec.date, targetId: f.targetId, walletId: f.walletId, amount: f.amount, release: false, sourceId: rec.id, note: "otomatis" })));
+    return funds.length;
+  }
+  async function dropAutoFunds(id) {
+    const ids = (await store.all()).filter((t) => t.type === "fund" && t.sourceId === id).map((t) => t.id);
+    if (ids.length) await store.applyChanges([], ids);
+  }
+
   app.post("/api/allocate", async (req, res) => {
-    const { categories, wallets, settings } = await loadConfig(store);
-    const cat = categories.find((c) => c.id === req.body?.category && c.type === "income");
-    res.json({ splits: allocate(req.body?.amount, cat, wallets, settings) });
+    const cfg = await loadConfig(store);
+    const cat = cfg.categories.find((c) => c.id === req.body?.category && c.type === "income");
+    if (cat && targetMode(cfg, cat.id)) {
+      const date = isValidDate(req.body?.date) ? req.body.date : today();
+      return res.json({ auto: true, ...planIncome(cfg, await store.all(), { amount: req.body?.amount, date, excludeId: req.body?.id || null }) });
+    }
+    res.json({ auto: false, splits: allocate(req.body?.amount, cat, cfg.wallets, cfg.settings) });
   });
 
   // ---------- Kategori ----------
@@ -217,6 +265,25 @@ export function createApp(store, { password, secret } = {}) {
     res.status(204).end();
   });
 
+  // Kebutuhan target bulan ini vs yang sudah tertutup, perkiraan pemasukan, dan bagian tiap dompet bulan ini.
+  function monthPlan(cfg, all, statuses, date) {
+    const month = date.slice(0, 7);
+    const act = statuses.filter((s) => s.monthReq > 0);
+    const needs = act.reduce((a, s) => a + s.monthReq, 0);
+    const covered = act.reduce((a, s) => a + s.covered, 0);
+    const remainingNeeds = statuses.reduce((a, s) => a + s.monthNeed, 0);
+    const out = incomeOutlook(cfg, all, date);
+    const byWallet = {};
+    let income = 0;
+    for (const t of all) {
+      if (t.date.slice(0, 7) !== month || !splittable(cfg, t)) continue;
+      income += t.amount;
+      for (const s of t.splits ?? []) byWallet[s.walletId] = (byWallet[s.walletId] ?? 0) + s.amount;
+    }
+    return { allocMode: cfg.settings.allocMode ?? "percent", needs, covered, remainingNeeds, ...out, income, byWallet,
+      short: out.expected > 0 && out.expected - out.received < remainingNeeds };
+  }
+
   // ---------- Target ----------
   // Opsional saat menyimpan target bertaut kategori: jadikan dompet target sebagai dompet bawaan kategori itu
   // dan pindahkan pengeluaran lama di kategori itu ke dompet target.
@@ -231,7 +298,7 @@ export function createApp(store, { password, secret } = {}) {
     const date = isValidDate(req.query.date) ? req.query.date : today();
     const all = await store.all();
     const statuses = targetStatus(cfg.targets, all, cfg.wallets, date);
-    res.json({ date, targets: statuses, summary: summarizeTargets(statuses), wallets: fundSummary(statuses, all, cfg.wallets) });
+    res.json({ date, targets: statuses, summary: summarizeTargets(statuses), wallets: fundSummary(statuses, all, cfg.wallets), plan: monthPlan(cfg, all, statuses, date) });
   });
   // Isi target (sub-dompet): tetapkan isi baru tiap target; selisihnya dicatat sebagai penyisihan/pengembalian dana.
   app.post("/api/targets/fund", async (req, res) => {
@@ -386,19 +453,27 @@ export function createApp(store, { password, secret } = {}) {
   app.post("/api/transactions", async (req, res) => {
     const cfg = await loadConfig(store);
     const t = normalizeTransaction(req.body, cfg);
-    res.status(201).json(await withAchieved(cfg, () => store.add(t)));
+    let funded = 0;
+    const rec = await withAchieved(cfg, async () => { const r = await store.add(t); funded = await autoFund(cfg, r); return r; });
+    res.status(201).json({ ...rec, funded });
   });
 
   app.put("/api/transactions/:id", async (req, res) => {
     const cfg = await loadConfig(store);
     const t = normalizeTransaction(req.body, cfg);
-    const rec = await withAchieved(cfg, () => store.update(req.params.id, t));
+    let funded = 0;
+    const rec = await withAchieved(cfg, async () => {
+      const r = await store.update(req.params.id, t);
+      if (r) { await dropAutoFunds(r.id); funded = await autoFund(cfg, r); }
+      return r;
+    });
     if (!rec) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
-    res.json(rec);
+    res.json({ ...rec, funded });
   });
 
   app.delete("/api/transactions/:id", async (req, res) => {
     if (!(await store.remove(req.params.id))) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
+    await dropAutoFunds(req.params.id); // isi target otomatis dari pemasukan ini ikut dibatalkan
     res.status(204).end();
   });
 
@@ -413,6 +488,7 @@ export function createApp(store, { password, secret } = {}) {
       ...current,
       walletBalances: walletsWithBalance(all, cfg.wallets),
       targets: cfg.targets.length ? summarizeTargets(targetStatus(cfg.targets, all, cfg.wallets, date < today() ? date : today())) : null,
+      targetPlan: cfg.targets.length && cfg.settings.allocMode === "target" ? (() => { const d = date < today() ? date : today(); return monthPlan(cfg, all, targetStatus(cfg.targets, all, cfg.wallets, d), d); })() : null,
       previousTotals: previous.totals,
       prevDate: shiftDate(period, date, -1),
       nextDate: shiftDate(period, date, 1),

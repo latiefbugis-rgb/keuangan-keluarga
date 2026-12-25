@@ -62,6 +62,7 @@
           <h2>🎯 Target Bulan Ini</h2>
           <button class="link" data-tab-link="wallets">Lihat semua →</button>
         </div>
+        <div id="dash-plan"></div>
         <div id="dash-targets"></div>
       </div>
 
@@ -159,8 +160,23 @@
 
       <div class="card">
         <h2>Aturan Pembagian Pemasukan</h2>
+        <label class="inline">Cara membagi pemasukan
+          <select id="alloc-mode">
+            <option value="target">🎯 Otomatis sesuai target</option>
+            <option value="percent">📊 Persentase tetap</option>
+          </select>
+        </label>
+        <div id="auto-box" hidden>
+          <p class="muted small">Setiap pemasukan dibagi menurut <b>kebutuhan target bulan ini</b>: tagihan, batas belanja, dan porsi tabungan (sisa kebutuhan ÷ sisa bulan sampai tenggat). Dana langsung masuk ke dompet <b>dan</b> ke targetnya. Bila pemasukan bulan ini diperkirakan cukup, semua kebutuhan diisi sedikit-sedikit bersamaan (cocok untuk pemasukan harian); bila diperkirakan kurang, tagihan didahulukan, lalu batas belanja, lalu tabungan. Kelebihan masuk ke pelunasan (sisa terkecil dulu), lalu ke dompet sisa di bawah. Persentase dompet tidak dipakai.</p>
+          <label class="inline">Perkiraan pemasukan sebulan (Rp)
+            <input id="expected-income" inputmode="numeric" placeholder="kosong = rata-rata 3 bulan terakhir">
+          </label>
+          <div id="auto-plan"></div>
+        </div>
+        <div id="percent-box">
         <p class="muted small">Setiap pemasukan otomatis diusulkan untuk dibagi ke dompet sesuai aturan ini (nominal tetap diisi dulu, lalu persentase dari sisanya). Usulan tetap bisa diubah sebelum disimpan. Kategori pemasukan tertentu bisa langsung diarahkan ke satu dompet di menu ⚙️ Kategori.</p>
         <div id="rules-summary"></div>
+        </div>
         <label class="inline">Sisa pembagian masuk ke
           <select id="remainder-wallet"></select>
         </label>
@@ -303,8 +319,10 @@
           <h3>Dibagi ke dompet</h3>
           <button type="button" class="link small" id="recalc">↻ Hitung ulang sesuai aturan</button>
         </div>
+        <p class="hint" id="split-mode"></p>
         <div id="split-rows"></div>
         <p class="hint" id="split-left"></p>
+        <details id="split-funds" hidden><summary></summary><ul class="plain" id="split-fund-list"></ul></details>
       </div>
 
       <datalist id="members"></datalist>

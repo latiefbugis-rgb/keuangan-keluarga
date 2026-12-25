@@ -25,6 +25,7 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 
 **Tempel Rencana** (menu ⚙️)
 - Tempel satu blok teks untuk membuat/mengubah dompet, aturan pembagian, kategori, dan prioritas sekaligus, misalnya hasil diskusi dengan konsultan. Ada pratinjau sebelum diterapkan; tidak ada yang dihapus, saldo tetap aman
+- **Pembagian otomatis sesuai target** (tab Dompet → *Cara membagi pemasukan*): tanpa persentase. Setiap pemasukan dibagi menurut kebutuhan target bulan ini — tagihan, batas belanja, dan porsi tabungan (sisa kebutuhan ÷ sisa bulan sampai tenggat) — dan langsung mengisi targetnya. Bila pemasukan bulan ini diperkirakan cukup, semua kebutuhan diisi proporsional (cocok untuk pemasukan harian); bila kurang, bertingkat: tagihan → batas → tabungan. Kelebihan ke pelunasan (sisa terkecil dulu), lalu dompet sisa. Perkiraan pemasukan diisi sendiri atau rata-rata 3 bulan terakhir. Mengubah atau menghapus pemasukan ikut memperbarui isi targetnya
 - **Gabungkan yang dobel**: tulis `Nama lama | gabung ke Nama baru` di bagian [DOMPET], [PENGELUARAN], atau [PEMASUKAN]. Semua transaksi, saldo, target, dan kategorinya dipindah, lalu yang lama dihapus. Bisa juga lewat tombol 🔀 Gabungkan di jendela ubah dompet/kategori
 - "Isi dengan rencana saat ini" menampilkan pengaturan sekarang dalam format yang sama (lengkap dengan saldo & jumlah transaksi setelah tanda #), untuk diubah atau didiskusikan
 
@@ -159,8 +160,8 @@ Uji PostgreSQL: `TEST_DATABASE_URL=postgresql://... npm test`.
 | GET/POST | `/api/transactions` | Daftar (`?type=&from=&to=`) / tambah transaksi (`income`, `expense`, `transfer`) |
 | POST | `/api/transactions/check` | Cek saldo dompet sebelum menyimpan |
 | POST/PUT/DELETE | `/api/wallets[/:id]` | Kelola dompet |
-| PUT | `/api/settings` | Dompet sisa pembagian |
-| POST | `/api/allocate` | Usulan pembagian `{amount, category}` |
+| PUT | `/api/settings` | `remainderWalletId`, `allocMode` (`percent`/`target`), `expectedIncome` |
+| POST | `/api/allocate` | Usulan pembagian `{amount, category, date?, id?}`; mode target juga mengembalikan `funds` per target |
 | POST/PUT/DELETE | `/api/categories[/:id]` | Kelola kategori |
 | POST | `/api/categories/bulk` | Buat kategori dari daftar teks |
 | GET | `/api/targets[?date=]` | Status semua target + ringkasan |

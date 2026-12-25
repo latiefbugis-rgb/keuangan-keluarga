@@ -106,7 +106,7 @@ async function loadSummary() {
   $("#period-label").textContent = s.label;
   renderKpis(s);
   renderWalletStrip($("#dash-wallets"), s.walletBalances);
-  renderDashTargets(s.targets);
+  renderDashTargets(s.targets, s.targetPlan);
   renderTrend(s);
   renderBarList($("#income-sources"), s.incomeBySource.map(withIcon), (x) => `${x.percent}% dari pemasukan`, "Belum ada pemasukan.");
   renderBarList($("#expense-categories"), s.expenseByCategory.map(withIcon), (x) => `${x.ofIncome}% dari pemasukan`, "Belum ada pengeluaran.");
@@ -277,16 +277,36 @@ let splitTimer;
 const recalcSplitsDebounced = () => { clearTimeout(splitTimer); splitTimer = setTimeout(recalcSplits, 250); };
 async function recalcSplits() {
   const amount = digits(txForm.amount.value);
-  const { splits } = amount ? await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount, category: txForm.category.value }) }) : { splits: [] };
+  const res = amount ? await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount, category: txForm.category.value, date: txForm.date.value, id: tx.editing?.id }) }) : { splits: [] };
   tx.splitsTouched = false;
-  renderSplitRows(splits);
+  tx.autoPlan = res.auto ? res : null;
+  renderSplitRows(res.splits);
+  renderSplitFunds();
+}
+const autoMode = () => state.meta.settings.allocMode === "target" && state.meta.targets.length > 0;
+function renderSplitFunds() {
+  const p = tx.autoPlan, box = $("#split-funds");
+  $("#recalc").textContent = autoMode() ? "↻ Hitung ulang sesuai target" : "↻ Hitung ulang sesuai aturan";
+  $("#split-mode").textContent = !p ? "" : p.needs === 0 && p.funds.length === 0
+    ? "🎯 Kebutuhan target bulan ini sudah terpenuhi semua — pemasukan ini masuk ke pelunasan/dompet sisa."
+    : p.mode === "prioritas"
+      ? `🎯 Pemasukan bulan ini diperkirakan kurang dari kebutuhan, jadi tagihan didahulukan, lalu batas belanja, lalu tabungan.`
+      : `🎯 Dibagi proporsional ke semua kebutuhan target bulan ini (sisa kebutuhan ${rp(p.needs)}).`;
+  box.hidden = !p || !p.funds.length;
+  if (!p || !p.funds.length) return;
+  const tg = (id) => state.meta.targets.find((t) => t.id === id);
+  box.querySelector("summary").textContent = `Rincian ke ${p.funds.length} target`;
+  $("#split-fund-list").innerHTML = p.funds.slice().sort((a, b) => b.amount - a.amount).map((f) => {
+    const t = tg(f.targetId);
+    return `<li><span>${esc(t?.icon ?? "🎯")} ${esc(t?.name ?? "")} <small class="muted">· ${walletIcon(f.walletId)} ${esc(walletLabel(f.walletId))}</small></span><span>${rp(f.amount)}</span></li>`;
+  }).join("");
 }
 $("#recalc").addEventListener("click", recalcSplits);
 
 function renderSplitRows(splits) {
   const val = (id) => splits.find((s) => s.walletId === id)?.amount ?? 0;
   $("#split-rows").innerHTML = state.meta.wallets.map((w) => `
-    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : w.id === state.meta.settings.remainderWalletId ? "sisa" : ""}</small></span>
+    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${autoMode() ? (w.id === state.meta.settings.remainderWalletId ? "sisa" : "") : w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : w.id === state.meta.settings.remainderWalletId ? "sisa" : ""}</small></span>
       <input data-wallet="${w.id}" inputmode="numeric" value="${fmtInput(val(w.id))}" placeholder="0"></label>`).join("");
   updateSplitLeft();
 }
@@ -295,6 +315,7 @@ $("#split-rows").addEventListener("input", (e) => {
   e.target.value = fmtInput(digits(e.target.value));
   tx.splitsTouched = true;
   updateSplitLeft();
+  if (tx.autoPlan) $("#split-mode").textContent = "✏️ Pembagian diubah manual — isi target menyesuaikan jumlah yang masuk ke tiap dompet.";
 });
 const readSplits = () => $$("#split-rows input").map((i) => ({ walletId: i.dataset.wallet, amount: digits(i.value) })).filter((s) => s.amount > 0);
 function updateSplitLeft() {
@@ -361,10 +382,11 @@ txForm.addEventListener("submit", async (e) => {
       : await api("/api/transactions", { method: "POST", body: JSON.stringify(body) });
     txDlg.close();
     if (saved.achieved?.length) celebrate(saved.achieved);
+    else if (saved.funded) toast(`💰 ${rp((saved.splits ?? []).reduce((a, s) => a + s.amount, 0))} dibagi · ${saved.funded} target terisi otomatis`);
     else toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
     if (!tx.editing && body.date.slice(0, 7) !== state.txMonth) state.txMonth = body.date.slice(0, 7);
     await refreshAll();
-    if (!tx.editing && saved.type === "income") {
+    if (!tx.editing && saved.type === "income" && !saved.funded && !autoMode()) {
       const incoming = new Map((saved.splits ?? []).map((s) => [s.walletId, s.amount]));
       const withTargets = [...incoming.keys()].filter((id) => state.meta.targets.some((t) => t.walletId === id));
       if (withTargets.length) openFund(withTargets, incoming);
@@ -383,7 +405,8 @@ $("#tx-delete").addEventListener("click", async () => {
 
 // ---------------- Dompet ----------------
 const ruleText = (w) =>
-  w.id === state.meta.settings.remainderWalletId && w.allocation.mode === "none" ? "Menerima sisa pembagian"
+  autoMode() ? (w.id === state.meta.settings.remainderWalletId ? "Menerima kelebihan setelah target terpenuhi" : state.meta.targets.some((t) => t.walletId === w.id) ? "Diisi otomatis sesuai target" : "Tidak dibagi otomatis")
+  : w.id === state.meta.settings.remainderWalletId && w.allocation.mode === "none" ? "Menerima sisa pembagian"
   : w.allocation.mode === "percent" ? `${w.allocation.value}% dari setiap pemasukan`
   : w.allocation.mode === "fixed" ? `${rp(w.allocation.value)} tetap dari setiap pemasukan` : "Tidak dibagi otomatis";
 
@@ -398,7 +421,7 @@ function renderWallets() {
     </div>` : "";
   $("#wallet-list").innerHTML = m.wallets.map((w) => `
     <div class="card wallet-card" style="--wc:${w.color}">
-      <div class="wallet-top"><span class="wi">${esc(w.icon)}</span><div><b>${esc(w.name)}</b><div class="muted small">${ruleText(w)}</div></div></div>
+      <div class="wallet-top"><span class="wi">${esc(w.icon)}</span><div><b>${esc(w.name)}</b><div class="muted small" data-wallet-rule="${w.id}">${ruleText(w)}</div></div></div>
       <div class="big-number ${w.balance < 0 ? "neg" : ""}">${rp(w.balance)}</div>
       <div class="actions">
         <button data-move-from="${w.id}">⇄ Pindahkan</button>
@@ -413,9 +436,25 @@ function renderWallets() {
   $("#rules-summary").innerHTML = `<ul class="plain">${m.wallets.map((w) => `<li><span>${esc(w.icon)} ${esc(w.name)}</span><span>${ruleText(w)}</span></li>`).join("")}</ul>
     <p class="hint ${pct > 100 ? "warn" : ""}">Total persentase: <b>${pct}%</b>${fixed ? ` · nominal tetap: <b>${rp(fixed)}</b>` : ""}${pct > 100 ? " — lebih dari 100%, dompet terakhir bisa tidak kebagian." : pct < 100 ? ` — sisa ${Math.round((100 - pct) * 100) / 100}% masuk ke dompet sisa di bawah.` : ""}</p>`;
   $("#remainder-wallet").innerHTML = `<option value="">📥 Belum dibagi</option>` + opts(m.wallets, m.settings.remainderWalletId);
+  $("#alloc-mode").value = m.settings.allocMode === "target" ? "target" : "percent";
+  $("#auto-box").hidden = m.settings.allocMode !== "target";
+  $("#percent-box").hidden = m.settings.allocMode === "target";
+  if (document.activeElement !== $("#expected-income")) $("#expected-income").value = m.settings.expectedIncome ? fmtInput(m.settings.expectedIncome) : "";
   $("#sim-category").innerHTML = opts(cats("income"), $("#sim-category").value || cats("income")[0]?.id);
   runSim();
 }
+$("#alloc-mode").addEventListener("change", async (e) => {
+  if (e.target.value === "target" && !state.meta.targets.length) toast("Belum ada target — pembagian tetap memakai persentase sampai target dibuat.");
+  await api("/api/settings", { method: "PUT", body: JSON.stringify({ allocMode: e.target.value }) });
+  toast(e.target.value === "target" ? "🎯 Pemasukan kini dibagi otomatis sesuai target" : "📊 Pemasukan kembali dibagi dengan persentase");
+  await refreshAll();
+});
+$("#expected-income").addEventListener("input", (e) => { e.target.value = e.target.value ? fmtInput(digits(e.target.value)) : ""; });
+$("#expected-income").addEventListener("change", async (e) => {
+  await api("/api/settings", { method: "PUT", body: JSON.stringify({ expectedIncome: digits(e.target.value) }) });
+  toast("Perkiraan pemasukan disimpan");
+  await refreshAll();
+});
 $("#remainder-wallet").addEventListener("change", async (e) => {
   await api("/api/settings", { method: "PUT", body: JSON.stringify({ remainderWalletId: e.target.value || null }) });
   await refreshMeta();
@@ -428,6 +467,7 @@ async function runSim() {
   const amount = digits($("#sim-amount").value);
   if (!amount) { $("#sim-result").innerHTML = `<div class="empty">Isi jumlah untuk melihat pembagiannya.</div>`; return; }
   const { splits } = await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount, category: $("#sim-category").value }) });
+  splits.sort((a, b) => b.amount - a.amount);
   renderBarList($("#sim-result"), splits.map((s) => ({ label: `${walletIcon(s.walletId)} ${walletLabel(s.walletId)}`, amount: s.amount, percent: Math.round((s.amount / amount) * 1000) / 10 })),
     (x) => `${x.percent}%`, "—");
 }
@@ -700,6 +740,11 @@ function renderTargetLists() {
       <div><b>${sm.savings.done}/${sm.savings.total}</b><span>tabungan tujuan tercapai</span></div>
       ${sm.payoffs.map((p) => `<div><b>${Math.floor(p.percent)}%</b><span>${esc(p.icon)} ${esc(p.name)}</span></div>`).join("")}
     </div>` : `<p class="muted">Belum ada target. Tambahkan dengan tombol <b>+ Target</b>, atau lewat ⚙️ Tempel Rencana bagian [TARGET].</p>`;
+  $("#auto-plan").innerHTML = planHtml(d.plan);
+  if (d.plan?.allocMode === "target" && d.plan.income > 0) for (const w of state.meta.wallets) {
+    const el = $(`[data-wallet-rule="${w.id}"]`), v = d.plan.byWallet[w.id] ?? 0;
+    if (el && v) el.textContent = `${ruleText(w)} · bulan ini ${Math.round((v / d.plan.income) * 1000) / 10}% (${rpShort(v)})`;
+  }
   const order = { bulanan: 0, batas: 1, lunas: 2, tabungan: 3 };
   for (const w of state.meta.wallets) {
     const el = $(`[data-wallet-targets="${w.id}"]`);
@@ -741,9 +786,23 @@ document.addEventListener("click", async (e) => {
   if (ed) openTarget(state.meta.targets.find((t) => t.id === ed.dataset.editTarget));
 });
 
-function renderDashTargets(sm) {
+// Kebutuhan target bulan ini vs yang sudah terpenuhi, dan perkiraan pemasukan (mode otomatis).
+function planHtml(p) {
+  if (!p || p.allocMode !== "target" || !p.needs) return "";
+  const pct = Math.min(100, Math.round((p.covered / p.needs) * 100));
+  const src = p.expectedSource === "manual" ? "isian Anda" : p.expectedSource === "rata-rata" ? "rata-rata 3 bulan" : "";
+  return `<div class="auto-plan">
+    <div class="target-line"><b>Kebutuhan target bulan ini ${rp(p.needs)}</b><span class="muted">${pct}%</span></div>
+    <span class="bar ${p.short ? "hampir" : "aman"}"><i style="width:${pct}%"></i></span>
+    <small class="muted">Terpenuhi ${rp(p.covered)} · pemasukan dibagi bulan ini ${rp(p.income)}${p.expected ? ` · perkiraan sebulan ${rp(p.expected)} (${src})` : ""}</small>
+    ${p.short ? `<p class="hint warn">⚠️ Sisa perkiraan pemasukan bulan ini (${rp(Math.max(0, p.expected - p.received))}) kurang dari sisa kebutuhan (${rp(p.remainingNeeds)}). Tagihan didahulukan; sebaiknya berhemat di batas belanja.</p>`
+      : p.remainingNeeds === 0 ? `<p class="hint">✅ Semua kebutuhan target bulan ini sudah terisi. Pemasukan berikutnya masuk ke pelunasan/dompet sisa.</p>` : ""}
+  </div>`;
+}
+function renderDashTargets(sm, plan) {
   $("#dash-targets-card").hidden = !sm;
   if (!sm) return;
+  $("#dash-plan").innerHTML = planHtml(plan);
   $("#dash-targets").innerHTML = `
     <div class="target-stats">
       <div><b>${sm.bills.done}/${sm.bills.total}</b><span>tagihan lunas</span></div>

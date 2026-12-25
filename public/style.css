@@ -414,3 +414,9 @@ label.check input { width: auto; }
 .merge-box summary { cursor: pointer; font-weight: 600; }
 .merge-box .row { display: flex; gap: .5rem; align-items: center; }
 .merge-box select { flex: 1; min-width: 0; }
+
+/* Pembagian otomatis sesuai target */
+.auto-plan { display: flex; flex-direction: column; gap: .3rem; background: var(--bg); border-radius: 10px; padding: .6rem .75rem; margin: .5rem 0; }
+#split-funds { margin-top: .4rem; }
+#split-funds summary { cursor: pointer; font-size: .85rem; color: var(--text-secondary); }
+#split-fund-list li { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; padding: .15rem 0; }
