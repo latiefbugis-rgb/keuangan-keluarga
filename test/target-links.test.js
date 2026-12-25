@@ -105,3 +105,50 @@ test("API: isi target dari saldo dompet, dibatasi saldo, dan dikurangi pembayara
   r = (await call("POST", "/api/targets/fund", { items: [{ targetId: leb.id, isi: 100_000 }] })).body;
   assert.deepEqual([r.targets.find((x) => x.id === leb.id).isi, r.wallets.w_tabungan.free], [100_000, 300_000]);
 });
+
+test("rencana: gabungkan dompet & kategori dobel, komentar # diabaikan", () => {
+  const cfg = { categories: DEFAULT_CATEGORIES, wallets: DEFAULT_WALLETS, settings: DEFAULT_SETTINGS, targets: [] };
+  const mk = DEFAULT_CATEGORIES.find((c) => c.id === "makanan"), tr = DEFAULT_CATEGORIES.find((c) => c.id === "transportasi");
+  const cfg2 = applyPlan(parsePlan(`[TARGET]\nBelanja | Keinginan | batas | 100 | kategori: ${tr.name}`), cfg);
+  const r = applyPlan(parsePlan(`[DOMPET]\nKebutuhan | 70%  # saldo Rp1 · 3 transaksi\nTabungan | sisa\nKeinginan | gabung ke Kebutuhan\n[PENGELUARAN]\n${tr.name} | gabung ke ${mk.name}`), cfg2);
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.deepEqual(r.wallets.map((w) => w.id), ["w_kebutuhan", "w_tabungan"]);
+  assert.ok(!r.categories.some((c) => c.id === "transportasi"));
+  assert.deepEqual(r.walletMap, [["w_keinginan", "w_kebutuhan"]]);
+  assert.deepEqual(r.targets[0].categories, ["makanan"]);
+  assert.equal(r.targets[0].walletId, "w_kebutuhan");
+  assert.match(applyPlan(parsePlan("[DOMPET]\nKebutuhan | gabung ke Kebutuhan"), cfg).errors[0].msg, /dirinya sendiri/);
+  assert.match(applyPlan(parsePlan("[DOMPET]\nHantu | gabung ke Kebutuhan"), cfg).errors[0].msg, /"Hantu" tidak ada/);
+});
+
+test("API: gabungkan dompet memindahkan saldo, transaksi, target; pindah dana ke dompet sendiri dihapus", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kk-"));
+  const store = new FileStore(path.join(dir, "db.json"));
+  await prepareStore(store);
+  const server = createApp(store).listen(0);
+  after(() => server.close());
+  const url = `http://localhost:${server.address().port}`;
+  const call = async (method, p, body) => {
+    const r = await fetch(url + p, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const today = (await call("GET", "/api/meta")).body.today;
+  await call("POST", "/api/transactions", { type: "income", category: "in_gaji", amount: 1000, date: today, splits: [{ walletId: "w_kebutuhan", amount: 600 }, { walletId: "w_keinginan", amount: 400 }] });
+  await call("POST", "/api/transactions", { type: "transfer", amount: 100, date: today, fromWalletId: "w_keinginan", toWalletId: "w_kebutuhan" });
+  await call("POST", "/api/transactions", { type: "expense", category: "hiburan", amount: 50, date: today, walletId: "w_keinginan" });
+  await call("POST", "/api/targets", { name: "Jajan", walletId: "w_keinginan", kind: "batas", amount: 500 });
+  const plan = (await call("GET", "/api/plan?usage=1")).body.text;
+  assert.match(plan, /Keinginan \| 30%  # saldo Rp250 · 3 transaksi/);
+  const r = (await call("POST", "/api/wallets/w_keinginan/merge", { into: "w_kebutuhan" })).body;
+  assert.deepEqual([r.updated, r.removed], [2, 1]);
+  const meta = (await call("GET", "/api/meta")).body;
+  assert.ok(!meta.wallets.some((w) => w.id === "w_keinginan"));
+  assert.equal(meta.wallets.find((w) => w.id === "w_kebutuhan").balance, 950);
+  assert.equal(meta.targets[0].walletId, "w_kebutuhan");
+  const inc = (await call("GET", "/api/transactions?type=income")).body[0];
+  assert.deepEqual(inc.splits, [{ walletId: "w_kebutuhan", amount: 1000 }]);
+  // kategori
+  const k = (await call("POST", "/api/categories/hiburan/merge", { into: "makanan" })).body;
+  assert.equal(k.updated, 1);
+  assert.equal((await call("GET", "/api/transactions?type=expense")).body[0].category, "makanan");
+});

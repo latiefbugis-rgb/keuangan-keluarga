@@ -337,6 +337,11 @@
         <label class="rule-value">Nilai<input name="value" inputmode="decimal" placeholder="cth. 30"></label>
         <label>Saldo awal (Rp)<input name="initialBalance" inputmode="numeric" placeholder="0"></label>
       </div>
+      <details class="merge-box" id="wallet-merge">
+        <summary>🔀 Gabungkan ke dompet lain</summary>
+        <p class="hint">Untuk dompet yang dobel atau tidak dipakai lagi: saldo, semua transaksi, target, dan kategori dompet ini dipindah ke dompet tujuan, lalu dompet ini dihapus.</p>
+        <div class="row"><select id="wallet-merge-into" aria-label="Dompet tujuan"></select><button type="button" id="wallet-merge-btn">Gabungkan</button></div>
+      </details>
       <p class="error" id="wallet-error" role="alert"></p>
       <div class="actions sheet-actions">
         <button type="submit" class="primary">Simpan</button>
@@ -361,6 +366,11 @@
         <label class="only-expense">Dompet bawaan<select name="walletId"></select></label>
         <label class="only-income wide">Pembagian ke dompet<select name="directWalletId"></select></label>
       </div>
+      <details class="merge-box" id="cat-merge">
+        <summary>🔀 Gabungkan ke kategori lain</summary>
+        <p class="hint">Untuk kategori yang dobel (mis. "Makan &amp; Minum" dan "Makanan &amp; Minuman"): semua transaksi dan tautan target dipindah ke kategori tujuan, lalu kategori ini dihapus.</p>
+        <div class="row"><select id="cat-merge-into" aria-label="Kategori tujuan"></select><button type="button" id="cat-merge-btn">Gabungkan</button></div>
+      </details>
       <p class="error" id="cat-error" role="alert"></p>
       <div class="actions sheet-actions">
         <button type="submit" class="primary">Simpan</button>

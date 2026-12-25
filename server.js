@@ -9,6 +9,7 @@ import { summarize, insights, shiftDate, normalizeTransaction, isValidDate, toIS
 import { allocate, balances, normalizeWallet, normalizeCategory, parseCategoryList, migrateTransaction } from "./lib/wallets.js";
 import { readRows, planImport } from "./lib/importer.js";
 import { parsePlan, applyPlan, exportPlan } from "./lib/plan.js";
+import { remapConfig, remapStore } from "./lib/merge.js";
 import { normalizeTarget, targetStatus, summarizeTargets, newlyAchieved, fundSummary, TARGET_KINDS } from "./lib/targets.js";
 import { streamAdvice, sanitizeHistory } from "./lib/advisor.js";
 
@@ -142,6 +143,23 @@ export function createApp(store, { password, secret } = {}) {
     if (cfg.settings.remainderWalletId === id) await store.setConfig("settings", { ...cfg.settings, remainderWalletId: null });
     res.status(204).end();
   });
+  // Gabungkan dompet ke dompet lain: transaksi, target, dan kategori ikut pindah, lalu dompet ini dihapus.
+  const mergeRoute = (kind) => async (req, res) => {
+    const cfg = await loadConfig(store);
+    const list = kind === "wallet" ? cfg.wallets : cfg.categories;
+    const from = list.find((x) => x.id === req.params.id);
+    const into = list.find((x) => x.id === req.body?.into);
+    if (!from) throw httpError(404, kind === "wallet" ? "Dompet tidak ditemukan." : "Kategori tidak ditemukan.");
+    if (!into || into.id === from.id || (kind === "category" && into.type !== from.type)) throw httpError(400, "Pilih tujuan penggabungan yang lain.");
+    const walletMap = new Map(kind === "wallet" ? [[from.id, into.id]] : []);
+    const categoryMap = new Map(kind === "category" ? [[from.id, into.id]] : []);
+    const moved = await remapStore(store, walletMap, categoryMap);
+    const next = remapConfig(cfg, walletMap, categoryMap);
+    for (const k of ["wallets", "categories", "settings", "targets"]) await store.setConfig(k, next[k]);
+    res.json({ merged: from.name, into: into.name, ...moved });
+  };
+  app.post("/api/wallets/:id/merge", mergeRoute("wallet"));
+  app.post("/api/categories/:id/merge", mergeRoute("category"));
   app.put("/api/settings", async (req, res) => {
     const { wallets, settings } = await loadConfig(store);
     const rem = req.body?.remainderWalletId || null;
@@ -288,19 +306,30 @@ export function createApp(store, { password, secret } = {}) {
   });
 
   // ---------- Tempel Rencana ----------
-  app.get("/api/plan", async (_req, res) => {
-    res.json({ text: exportPlan(await loadConfig(store)) });
+  app.get("/api/plan", async (req, res) => {
+    const cfg = await loadConfig(store);
+    let usage = null;
+    if (req.query.usage === "1") {
+      // saldo & jumlah transaksi per dompet/kategori, sebagai komentar (# …) untuk membantu merapikan
+      const all = await store.all();
+      const bal = balances(all, cfg.wallets);
+      usage = { wallets: {}, categories: {} };
+      for (const w of cfg.wallets) usage.wallets[w.id] = { balance: bal.get(w.id) ?? 0, count: all.filter((t) => t.type !== "fund" && usesWallet(t, w.id)).length };
+      for (const t of all) if (t.category) usage.categories[t.category] = (usage.categories[t.category] ?? 0) + 1;
+    }
+    res.json({ text: exportPlan(cfg, usage) });
   });
   app.post("/api/plan", async (req, res) => {
     const result = applyPlan(parsePlan(req.body?.text), await loadConfig(store));
     if (!result.ok) return res.status(400).json({ error: "Rencana belum bisa diterapkan.", errors: result.errors });
     const { changes, warnings } = result;
     if (req.query.commit !== "1") return res.json({ preview: true, changes, warnings });
+    const moved = await remapStore(store, new Map(result.walletMap), new Map(result.categoryMap));
     await store.setConfig("wallets", result.wallets);
     await store.setConfig("categories", result.categories);
     await store.setConfig("settings", result.settings);
     await store.setConfig("targets", result.targets);
-    res.json({ preview: false, changes, warnings });
+    res.json({ preview: false, changes, warnings, moved });
   });
 
   // ---------- Impor CSV ----------

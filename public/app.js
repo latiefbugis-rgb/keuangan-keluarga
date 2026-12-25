@@ -476,6 +476,9 @@ function openWallet(w = null) {
   $("#wallet-error").textContent = "";
   $("#wallet-title").textContent = w ? "Ubah Dompet" : "Dompet Baru";
   $("#wallet-delete").hidden = !w;
+  $("#wallet-merge").hidden = !w;
+  $("#wallet-merge").open = false;
+  if (w) $("#wallet-merge-into").innerHTML = state.meta.wallets.filter((x) => x.id !== w.id).map((x) => `<option value="${x.id}">${esc(x.icon)} ${esc(x.name)}</option>`).join("");
   wForm.name.value = w?.name ?? "";
   wForm.mode.value = w?.allocation.mode ?? "percent";
   wForm.value.value = w ? (w.allocation.mode === "fixed" ? fmtInput(w.allocation.value) : w.allocation.value || "") : "";
@@ -508,6 +511,20 @@ wForm.addEventListener("submit", async (e) => {
     await refreshAll();
   } catch (err) { $("#wallet-error").textContent = err.message; }
 });
+async function mergeInto(kind, from, intoId, dlg, errEl) {
+  const list = kind === "wallets" ? state.meta.wallets : state.meta.categories;
+  const into = list.find((x) => x.id === intoId);
+  if (!into || !confirm(`Gabungkan "${from.name}" ke "${into.name}"? Semua transaksi${kind === "wallets" ? ", saldo, target, dan kategori" : " dan tautan target"} ikut pindah, lalu "${from.name}" dihapus. Ini tidak bisa dibatalkan.`)) return;
+  try {
+    const r = await api(`/api/${kind}/${from.id}/merge`, { method: "POST", body: JSON.stringify({ into: intoId }) });
+    dlg.close();
+    toast(`🔀 ${r.merged} digabung ke ${r.into} (${r.updated} transaksi dipindah)`);
+    await refreshMeta();
+    await refreshAll();
+  } catch (err) { errEl.textContent = err.message; }
+}
+$("#wallet-merge-btn").addEventListener("click", () => mergeInto("wallets", editingWallet, $("#wallet-merge-into").value, $("#wallet-dialog"), $("#wallet-error")));
+$("#cat-merge-btn").addEventListener("click", () => mergeInto("categories", editingCat, $("#cat-merge-into").value, $("#cat-dialog"), $("#cat-error")));
 $("#wallet-delete").addEventListener("click", async () => {
   if (!editingWallet || !confirm(`Hapus dompet "${editingWallet.name}"?`)) return;
   try {
@@ -841,6 +858,9 @@ function openCategory(c, type = c?.type) {
   $("#cat-error").textContent = "";
   $("#cat-title").textContent = `${c ? "Ubah" : "Tambah"} Kategori ${type === "income" ? "Pemasukan" : "Pengeluaran"}`;
   $("#cat-delete").hidden = !c;
+  $("#cat-merge").hidden = !c;
+  $("#cat-merge").open = false;
+  if (c) $("#cat-merge-into").innerHTML = cats(c.type).filter((x) => x.id !== c.id).map((x) => `<option value="${x.id}">${esc(x.icon)} ${esc(x.name)}</option>`).join("");
   cForm.name.value = c?.name ?? "";
   iconField($("[data-icon-field]", cForm), c?.icon ?? (type === "income" ? "💵" : "🏷️"));
   cForm.group.innerHTML = opts(state.meta.groups, c?.group ?? "kebutuhan", (g) => `${g.label} (patokan ${g.target}%)`);
@@ -921,13 +941,13 @@ $("#plan-preview").addEventListener("click", async () => {
   });
 });
 $("#plan-export").addEventListener("click", async () => {
-  const { text } = await api("/api/plan");
+  const { text } = await api("/api/plan?usage=1");
   $("#plan-text").value = text;
-  $("#plan-result").innerHTML = `<p class="hint">Ini pengaturan Anda saat ini. Ubah langsung di sini, atau salin dan kirim ke konsultan untuk didiskusikan.</p>`;
+  $("#plan-result").innerHTML = `<p class="hint">Ini pengaturan Anda saat ini, lengkap dengan saldo dan jumlah transaksi (setelah tanda #). Ubah langsung di sini, atau salin dan kirim ke konsultan untuk didiskusikan. Untuk menghapus yang dobel, tulis <code>Nama | gabung ke Nama lain</code>.</p>`;
 });
 $("#plan-copy").addEventListener("click", async () => {
   const t = $("#plan-text");
-  if (!t.value.trim()) { const { text } = await api("/api/plan"); t.value = text; }
+  if (!t.value.trim()) { const { text } = await api("/api/plan?usage=1"); t.value = text; }
   try { await navigator.clipboard.writeText(t.value); toast("Rencana disalin"); }
   catch { t.select(); document.execCommand("copy"); toast("Rencana disalin"); }
 });

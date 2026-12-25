@@ -25,7 +25,8 @@ Aplikasi web sederhana untuk mencatat dan memahami keuangan keluarga, dilengkapi
 
 **Tempel Rencana** (menu ⚙️)
 - Tempel satu blok teks untuk membuat/mengubah dompet, aturan pembagian, kategori, dan prioritas sekaligus, misalnya hasil diskusi dengan konsultan. Ada pratinjau sebelum diterapkan; tidak ada yang dihapus, saldo tetap aman
-- "Isi dengan rencana saat ini" menampilkan pengaturan sekarang dalam format yang sama, untuk diubah atau didiskusikan
+- **Gabungkan yang dobel**: tulis `Nama lama | gabung ke Nama baru` di bagian [DOMPET], [PENGELUARAN], atau [PEMASUKAN]. Semua transaksi, saldo, target, dan kategorinya dipindah, lalu yang lama dihapus. Bisa juga lewat tombol 🔀 Gabungkan di jendela ubah dompet/kategori
+- "Isi dengan rencana saat ini" menampilkan pengaturan sekarang dalam format yang sama (lengkap dengan saldo & jumlah transaksi setelah tanda #), untuk diubah atau didiskusikan
 
 ```
 [DOMPET]
@@ -164,6 +165,7 @@ Uji PostgreSQL: `TEST_DATABASE_URL=postgresql://... npm test`.
 | POST | `/api/categories/bulk` | Buat kategori dari daftar teks |
 | GET | `/api/targets[?date=]` | Status semua target + ringkasan |
 | POST/PUT/DELETE | `/api/targets[/:id]` | Kelola target |
+| POST | `/api/wallets/:id/merge`, `/api/categories/:id/merge` | Gabungkan ke `{into}` lalu hapus |
 | POST | `/api/targets/fund` | Tetapkan isi target `{items:[{targetId, isi}]}` (dibatasi saldo dompet) |
 | POST | `/api/targets/:id/done` | Tandai tagihan bulan ini lunas (`{done:false}` untuk membatalkan) |
 | GET/POST | `/api/plan[?commit=1]` | Rencana saat ini / pratinjau & terapkan rencana `{text}` |
