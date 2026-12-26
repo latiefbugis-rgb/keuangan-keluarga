@@ -526,6 +526,7 @@ document.addEventListener("click", (e) => {
   if (!mv) return;
   const from = mv.dataset.moveFrom;
   const bal = balanceOf(from);
+  if (from === state.meta.unassignedId && bal > 0) return openDistribute();
   const to = from === state.meta.unassignedId ? state.meta.wallets[0]?.id : state.meta.wallets.find((w) => w.id !== from)?.id ?? state.meta.unassignedId;
   openTx(null, bal < 0
     ? { type: "transfer", toWalletId: from, fromWalletId: state.meta.wallets.find((w) => w.id !== from && w.balance > 0)?.id, amount: -bal }
@@ -1490,4 +1491,79 @@ $("#bg-csv").addEventListener("click", () => {
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `anggaran-${bg.month}.csv` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+// ---------------- Bagikan dana "Belum dibagi" ke beberapa dompet sekaligus ----------------
+const distDlg = $("#dist-dialog");
+const distAvail = () => state.meta.unassigned;
+function renderDistRows(splits = []) {
+  const val = (id) => splits.find((s) => s.walletId === id)?.amount ?? 0;
+  $("#dist-rows").innerHTML = state.meta.wallets.map((w) => `
+    <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">saldo ${rpShort(w.balance)}</small></span>
+      <span class="split-input"><button type="button" class="link small" data-dist-rest="${w.id}">Sisa</button><input data-dist="${w.id}" value="${fmtInput(val(w.id))}" placeholder="0" inputmode="text"></span></label>`).join("");
+  updateDistLeft();
+}
+const readDist = () => $$("#dist-rows input").map((i) => ({ walletId: i.dataset.dist, amount: digits(i.value) })).filter((s) => s.amount > 0);
+function updateDistLeft() {
+  const left = distAvail() - readDist().reduce((a, s) => a + s.amount, 0);
+  const el = $("#dist-left");
+  el.className = "hint" + (left < 0 ? " warn" : "");
+  el.textContent = left > 0 ? `Tetap di "Belum dibagi": ${rp(left)}` : left < 0 ? `Melebihi dana yang tersedia sebesar ${rp(-left)}.` : "✓ Seluruh dana dibagi.";
+}
+async function suggestDist() {
+  const res = await api("/api/allocate", { method: "POST", body: JSON.stringify({ amount: distAvail() }) });
+  renderDistRows(res.splits);
+}
+async function openDistribute() {
+  $("#dist-error").textContent = "";
+  $("#dist-intro").innerHTML = `Tersedia <b>${rp(distAvail())}</b> di 📥 Belum dibagi. Isi jumlah untuk setiap dompet tujuan — boleh beberapa dompet sekaligus. Angka awal diusulkan sesuai aturan pembagian.`;
+  $("#dist-suggest").textContent = autoMode() ? "↻ Usulkan sesuai target" : "↻ Usulkan sesuai aturan";
+  renderDistRows([]);
+  distDlg.showModal();
+  await suggestDist();
+}
+$("#dist-suggest").addEventListener("click", suggestDist);
+$("#dist-clear").addEventListener("click", () => { $$("#dist-rows input").forEach((i) => { i.value = ""; }); updateDistLeft(); });
+$("#dist-rows").addEventListener("input", (e) => {
+  if (!e.target.dataset.dist) return;
+  if (!/%/.test(e.target.value)) e.target.value = fmtInput(digits(e.target.value));
+  updateDistLeft();
+});
+$("#dist-rows").addEventListener("change", (e) => {
+  const i = e.target;
+  if (!i.dataset.dist || !/%\s*$/.test(i.value)) return;
+  const pct = Number(i.value.replace("%", "").replace(",", ".").replace(/[^\d.]/g, ""));
+  i.value = fmtInput(Math.round((distAvail() * (pct || 0)) / 100));
+  updateDistLeft();
+});
+$("#dist-rows").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-dist-rest]");
+  if (!b) return;
+  e.preventDefault();
+  const others = readDist().filter((s) => s.walletId !== b.dataset.distRest).reduce((a, s) => a + s.amount, 0);
+  $(`#dist-rows input[data-dist="${b.dataset.distRest}"]`).value = fmtInput(Math.max(0, distAvail() - others));
+  updateDistLeft();
+});
+$("#dist-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const parts = readDist();
+  const total = parts.reduce((a, s) => a + s.amount, 0);
+  if (!parts.length) return ($("#dist-error").textContent = "Isi jumlah untuk minimal satu dompet.");
+  if (total > distAvail()) return ($("#dist-error").textContent = `Pembagian melebihi dana yang tersedia (${rp(distAvail())}).`);
+  try {
+    for (const s of parts) {
+      await api("/api/transactions", { method: "POST", body: JSON.stringify({
+        type: "transfer", fromWalletId: state.meta.unassignedId, toWalletId: s.walletId, amount: s.amount,
+        date: state.meta.today, note: "Bagikan dana belum dibagi" }) });
+    }
+    distDlg.close();
+    toast(`📥 ${rp(total)} dibagikan ke ${parts.length} dompet`);
+    await refreshAll();
+    const incoming = new Map(parts.map((s) => [s.walletId, s.amount]));
+    const withTargets = parts.map((s) => s.walletId).filter((id) => state.meta.targets.some((t) => t.walletId === id));
+    if (withTargets.length) openFund(withTargets, incoming);
+  } catch (err) {
+    $("#dist-error").textContent = err.message;
+    await refreshMeta();
+  }
 });

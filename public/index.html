@@ -475,6 +475,28 @@
     </form>
   </dialog>
 
+  <dialog id="dist-dialog" class="sheet">
+    <form id="dist-form" method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2>📥 Bagikan Dana</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Tutup">✕</button>
+      </div>
+      <p class="hint" id="dist-intro"></p>
+      <div class="split-tools">
+        <button type="button" class="link small" id="dist-suggest">↻ Usulkan sesuai aturan</button>
+        <button type="button" class="link small" id="dist-clear">Kosongkan semua</button>
+        <span class="muted small">Ketik jumlah Rp atau persen (mis. <b>20%</b>), atau ketuk <b>Sisa</b>.</span>
+      </div>
+      <div id="dist-rows"></div>
+      <p class="hint" id="dist-left"></p>
+      <p class="error" id="dist-error" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary">Simpan pembagian</button>
+        <button type="button" data-close>Batal</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="fund-dialog" class="sheet">
     <form id="fund-form" method="dialog" autocomplete="off">
       <div class="sheet-head">

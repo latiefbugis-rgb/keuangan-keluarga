@@ -215,7 +215,7 @@ export function createApp(store, { password, secret } = {}) {
   app.post("/api/allocate", async (req, res) => {
     const cfg = await loadConfig(store);
     const cat = cfg.categories.find((c) => c.id === req.body?.category && c.type === "income");
-    if (cat && targetMode(cfg, cat.id)) {
+    if ((cat || !req.body?.category) && targetMode(cfg, cat?.id)) {
       const date = isValidDate(req.body?.date) ? req.body.date : today();
       return res.json({ auto: true, ...planIncome(cfg, await store.all(), { amount: req.body?.amount, date, excludeId: req.body?.id || null }) });
     }
