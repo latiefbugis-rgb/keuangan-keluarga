@@ -463,7 +463,7 @@ export function createApp(store, { password, secret } = {}) {
     const cfg = await loadConfig(store);
     const t = normalizeTransaction(req.body, cfg);
     let funded = 0;
-    const rec = await withAchieved(cfg, async () => { const r = await store.add(t); funded = await autoFund(cfg, r); return r; });
+    const rec = await withAchieved(cfg, async () => { const r = await store.add(t); if (req.body?.autoFund !== false) funded = await autoFund(cfg, r); return r; });
     res.status(201).json({ ...rec, funded });
   });
 
@@ -473,7 +473,7 @@ export function createApp(store, { password, secret } = {}) {
     let funded = 0;
     const rec = await withAchieved(cfg, async () => {
       const r = await store.update(req.params.id, t);
-      if (r) { await dropAutoFunds(r.id); funded = await autoFund(cfg, r); }
+      if (r) { await dropAutoFunds(r.id); if (req.body?.autoFund !== false) funded = await autoFund(cfg, r); }
       return r;
     });
     if (!rec) return res.status(404).json({ error: "Transaksi tidak ditemukan." });

@@ -219,7 +219,7 @@ $("#tx-days").addEventListener("click", (e) => {
 
 // ---------------- Dialog transaksi ----------------
 const txDlg = $("#tx-dialog"), txForm = $("#tx-form");
-const tx = { type: "expense", editing: null, splitsTouched: false };
+const tx = { type: "expense", editing: null, splitsTouched: false, manual: localStorage.getItem("splitManual") === "1" };
 
 function setKind(type) {
   tx.type = type;
@@ -242,13 +242,14 @@ function onCategoryChange(user = true) {
       if (c.walletId) txForm.walletId.value = c.walletId;
     }
   }
-  if (tx.type === "income" && !tx.splitsTouched) recalcSplits();
+  if (tx.type === "income" && !tx.splitsTouched && !tx.manual) recalcSplits();
   updateHints();
 }
 txForm.category.addEventListener("change", () => onCategoryChange(true));
 txForm.amount.addEventListener("input", () => {
   txForm.amount.value = fmtInput(digits(txForm.amount.value));
-  if (tx.type === "income" && !tx.splitsTouched) recalcSplitsDebounced();
+  if (tx.type === "income" && !tx.splitsTouched && !tx.manual) recalcSplitsDebounced();
+  if (tx.type === "income" && tx.manual) updateSplitLeft();
   updateHints();
 });
 ["walletId", "fromWalletId", "toWalletId"].forEach((n) => txForm[n].addEventListener("change", updateHints));
@@ -308,12 +309,53 @@ function renderSplitRows(splits) {
   const val = (id) => splits.find((s) => s.walletId === id)?.amount ?? 0;
   $("#split-rows").innerHTML = state.meta.wallets.map((w) => `
     <label class="split-row"><span>${esc(w.icon)} ${esc(w.name)} <small class="muted">${autoMode() ? (w.id === state.meta.settings.remainderWalletId ? "sisa" : "") : w.allocation.mode === "percent" ? w.allocation.value + "%" : w.allocation.mode === "fixed" ? rpShort(w.allocation.value) + " tetap" : w.id === state.meta.settings.remainderWalletId ? "sisa" : ""}</small></span>
-      <input data-wallet="${w.id}" inputmode="numeric" value="${fmtInput(val(w.id))}" placeholder="0"></label>`).join("");
+      <span class="split-input">${tx.manual ? `<button type="button" class="link small" data-split-rest="${w.id}">Sisa</button>` : ""}<input data-wallet="${w.id}" inputmode="${tx.manual ? "text" : "numeric"}" value="${fmtInput(val(w.id))}" placeholder="0"></span></label>`).join("");
   updateSplitLeft();
 }
+// Pilihan cara membagi di formulir pemasukan: otomatis (sesuai aturan/target) atau manual (ketik sendiri).
+function syncSplitHow() {
+  $$("#split-how button").forEach((b) => b.classList.toggle("active", (b.dataset.how === "manual") === tx.manual));
+  $("#recalc").hidden = tx.manual;
+  $("#split-manual-tools").hidden = !tx.manual;
+}
+$("#split-how").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-how]");
+  if (!b) return;
+  tx.manual = b.dataset.how === "manual";
+  localStorage.setItem("splitManual", tx.manual ? "1" : "0");
+  syncSplitHow();
+  if (tx.manual) {
+    tx.autoPlan = null;
+    tx.splitsTouched = true;
+    renderSplitRows(readSplits());
+    $("#split-mode").textContent = "✍️ Manual: tentukan sendiri berapa yang masuk ke tiap dompet.";
+    $("#split-funds").hidden = true;
+  } else {
+    recalcSplits();
+  }
+});
+$("#split-clear").addEventListener("click", () => { $$("#split-rows input").forEach((i) => { i.value = ""; }); updateSplitLeft(); });
+$("#split-rows").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-split-rest]");
+  if (!b) return;
+  e.preventDefault();
+  const input = $(`#split-rows input[data-wallet="${b.dataset.splitRest}"]`);
+  const others = readSplits().filter((s) => s.walletId !== b.dataset.splitRest).reduce((a, s) => a + s.amount, 0);
+  input.value = fmtInput(Math.max(0, digits(txForm.amount.value) - others));
+  tx.splitsTouched = true;
+  updateSplitLeft();
+});
+// "20%" → 20% dari jumlah pemasukan
+$("#split-rows").addEventListener("change", (e) => {
+  const i = e.target;
+  if (!i.dataset.wallet || !/%\s*$/.test(i.value)) return;
+  const pct = Number(i.value.replace("%", "").replace(",", ".").replace(/[^\d.]/g, ""));
+  i.value = fmtInput(Math.round((digits(txForm.amount.value) * (pct || 0)) / 100));
+  updateSplitLeft();
+});
 $("#split-rows").addEventListener("input", (e) => {
   if (!e.target.dataset.wallet) return;
-  e.target.value = fmtInput(digits(e.target.value));
+  if (!/%/.test(e.target.value)) e.target.value = fmtInput(digits(e.target.value));
   tx.splitsTouched = true;
   updateSplitLeft();
   if (tx.autoPlan) $("#split-mode").textContent = "✏️ Pembagian diubah manual — isi target menyesuaikan jumlah yang masuk ke tiap dompet.";
@@ -357,7 +399,9 @@ function openTx(t = null, preset = {}) {
     txForm.fromWalletId.value = d.fromWalletId ?? state.meta.wallets[0]?.id;
     txForm.toWalletId.value = d.toWalletId ?? state.meta.wallets[1]?.id ?? state.meta.unassignedId;
   }
-  if (d.type === "income") t ? renderSplitRows(t.splits ?? []) : recalcSplits();
+  syncSplitHow();
+  if (d.type === "income") t || tx.manual ? renderSplitRows(t?.splits ?? []) : recalcSplits();
+  if (d.type === "income" && tx.manual) { $("#split-mode").textContent = "✍️ Manual: tentukan sendiri berapa yang masuk ke tiap dompet."; $("#split-funds").hidden = true; tx.autoPlan = null; }
   updateHints();
   txDlg.showModal();
   if (!t) txForm.amount.focus();
@@ -370,7 +414,7 @@ txForm.addEventListener("submit", async (e) => {
     type: tx.type, amount: digits(txForm.amount.value), date: txForm.date.value,
     note: txForm.note.value, member: txForm.member.value,
   };
-  if (tx.type === "income") Object.assign(body, { category: txForm.category.value, splits: readSplits() });
+  if (tx.type === "income") Object.assign(body, { category: txForm.category.value, splits: readSplits(), autoFund: !tx.manual });
   if (tx.type === "expense") Object.assign(body, { category: txForm.category.value, priority: txForm.priority.value, walletId: txForm.walletId.value, targetId: txForm.targetId.value || null });
   if (tx.type === "transfer") Object.assign(body, { fromWalletId: txForm.fromWalletId.value, toWalletId: txForm.toWalletId.value });
   try {
@@ -387,7 +431,7 @@ txForm.addEventListener("submit", async (e) => {
     else toast(tx.editing ? "Perubahan disimpan" : "Transaksi dicatat");
     if (!tx.editing && body.date.slice(0, 7) !== state.txMonth) state.txMonth = body.date.slice(0, 7);
     await refreshAll();
-    if (!tx.editing && saved.type === "income" && !saved.funded && !autoMode()) {
+    if (saved.type === "income" && !saved.funded && (tx.manual || (!tx.editing && !autoMode()))) {
       const incoming = new Map((saved.splits ?? []).map((s) => [s.walletId, s.amount]));
       const withTargets = [...incoming.keys()].filter((id) => state.meta.targets.some((t) => t.walletId === id));
       if (withTargets.length) openFund(withTargets, incoming);

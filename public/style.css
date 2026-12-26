@@ -462,3 +462,9 @@ dialog.sheet form { overflow-x: hidden; }
   .budget-sheet select.cell { min-width: 3.4rem; width: 3.4rem; }
   .budget-sheet input.cell.num { min-width: 6.2rem; }
 }
+
+/* Pembagian manual */
+.split-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; margin: -.25rem 0 .4rem; }
+#split-manual-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; }
+#split-manual-tools[hidden] { display: none; }
+.split-input { display: flex; align-items: center; gap: .4rem; }

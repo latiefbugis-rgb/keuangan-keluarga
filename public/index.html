@@ -350,7 +350,17 @@
       <div class="only-income splits">
         <div class="card-head">
           <h3>Dibagi ke dompet</h3>
+          <div class="segmented small-seg" id="split-how">
+            <button type="button" data-how="auto">⚙️ Otomatis</button>
+            <button type="button" data-how="manual">✍️ Manual</button>
+          </div>
+        </div>
+        <div class="split-tools">
           <button type="button" class="link small" id="recalc">↻ Hitung ulang sesuai aturan</button>
+          <span id="split-manual-tools" hidden>
+            <span class="muted small">Ketik jumlah Rp atau persen (mis. <b>20%</b>), atau ketuk <b>Sisa</b> untuk memasukkan sisa ke dompet itu. Setelah disimpan, Anda bisa memilih target mana yang diisi.</span>
+            <button type="button" class="link small" id="split-clear">Kosongkan semua</button>
+          </span>
         </div>
         <p class="hint" id="split-mode"></p>
         <div id="split-rows"></div>
